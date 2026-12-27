@@ -174,12 +174,14 @@ function seacher_start(keyword) {
     var vKeys = new Array(vCount);
     var vFamily = new Array(vCount);
     var vName = new Array(vCount);
+    var vDisplay = new Array(vCount);
     for (var vk = 0; vk < vCount; vk++) {
         var vf = visibleFonts[vk];
         var vps = vf.postScriptName;
         vKeys[vk] = vps ? String(vps) : ("#id" + vf._id);
         vFamily[vk] = typeof vf.family === "string" ? vf.family : null;
         vName[vk] = typeof vf.name === "string" ? vf.name : null;
+        vDisplay[vk] = typeof vf.displayName === "string" ? vf.displayName : null;
     }
     function tryAddIndex(idx) {
         // 没有 postScriptName 的字体不能共用同一个空键，否则搜索结果会被去重成只剩一个
@@ -211,11 +213,37 @@ function seacher_start(keyword) {
         });
     }
 
+    // 字体组名称命中搜索词时，整组显示出来（包含组内可见字体）
+    for (var gi = 0; gi < fontages.list.length; gi++) {
+        var topItem = fontages.list[gi];
+        if (!topItem || topItem._type !== "group" || !topItem.groupName) continue;
+        var groupName = String(topItem.groupName);
+        var groupMatched = false;
+        for (var gm = 0; gm < matchers.length; gm++) {
+            if (matchers[gm](groupName)) { groupMatched = true; break; }
+        }
+        if (!groupMatched) continue;
+        var groupFonts = [];
+        var gList = topItem.fonts || [];
+        for (var gfi = 0; gfi < gList.length; gfi++) {
+            var gf = gList[gfi];
+            if (!gf || !gf._visiable) continue;
+            var gkey = gf.postScriptName ? String(gf.postScriptName) : ("#id" + gf._id);
+            if (addedPS[gkey]) continue;
+            addedPS[gkey] = true;
+            groupFonts.push(gf);
+        }
+        if (groupFonts.length) {
+            tempFontages.list.push({ _type: "group", groupName: groupName, fonts: groupFonts });
+            tempFontages.length += groupFonts.length;
+        }
+    }
+
     // 保持原来的匹配优先级与结果顺序；已命中的字体后续匹配器直接跳过，避免重复测试/重复正则
     for (var m = 0; m < matchers.length; m++) {
         var matcher = matchers[m];
-        for (var fi = 0; fi < 2; fi++) {
-            var vals = fi === 0 ? vFamily : vName;
+        for (var fi = 0; fi < 3; fi++) {
+            var vals = fi === 0 ? vFamily : (fi === 1 ? vName : vDisplay);
             for (var k = 0; k < vCount; k++) {
                 if (addedPS[vKeys[k]]) continue;
                 if (matcher(vals[k])) tryAddIndex(k);
@@ -237,9 +265,12 @@ function seacher_start(keyword) {
             var fid = String($row.attr("id") || "").slice(3);
             var sf = visibleIdMap[fid] || null;
             if (!sf) return;
-            var rawName = String(sf.family || sf.name || "");
             var $label = $row.find(".ft_lname").first();
-            if ($label.length) $label.html(ftSearchHighlightHtml(rawName, keyword));
+            if ($label.length) {
+                // 保留主列表同款的重名消歧后缀（如「文渊圆体 Heavy」），只对名称做关键词高亮
+                var shownLabel = String($label.text() || sf.family || sf.name || "");
+                $label.html(ftSearchHighlightHtml(shownLabel, keyword));
+            }
         });
         $search.prepend('<div class="font_search_summary">' + ftEscHtml(ftUiT("找到")) + " <b>" + tempFontages.length + "</b> " + ftEscHtml(ftUiT("个字体")) + "</div>");
     }
@@ -248,7 +279,7 @@ function seacher_start(keyword) {
     var mainBox = document.querySelector(".fontlist");
     var searchBox = document.querySelector(".fontlist_search");
     if (mainBox) mainBox.style.display = "none";
-    if (searchBox) searchBox.style.display = "block";
+    if (searchBox) searchBox.style.display = "flex";
     // 搜索列表滚回顶部放到下一帧：刚写入 1500+ 行并切换显示后同步设置 scrollTop
     // 会强制浏览器立刻对整表做布局
     if (typeof requestAnimationFrame === "function") {

@@ -72,7 +72,7 @@
             var heads = doc.querySelectorAll(".page3 .opbox > h2");
             var titles = [];
             for (var hi = 0; hi < heads.length; hi++) titles.push(String(heads[hi].textContent).trim());
-            assert(titles.join("|") === "字体库|OCR 生成图层字体|功能标签|列表名称字体|主题|界面语言|备份", "settings section order", titles.join("|"));
+            assert(titles.join("|") === "字体库|功能标签|列表名称字体|主题|界面语言|备份", "settings section order", titles.join("|"));
             assert(doc.querySelector("#settings_io_card") !== null && doc.querySelector("#settings_export_btn") !== null && doc.querySelector("#settings_reset_btn") !== null, "settings backup card present");
             assert(doc.querySelector("#font_lib_card") !== null && doc.querySelector("#font_lib_path_row") === null && doc.querySelector("#font_lib_path") === null, "font library card present (path row removed)");
             assert(doc.querySelector("#font_lib_count") !== null && doc.querySelector("#font_lib_open_btn") !== null && doc.querySelector("#font_lib_uninstall_btn") !== null && doc.querySelector("#font_lib_install_btn") === null, "font library card hooks kept (open folder / uninstall)");

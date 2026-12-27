@@ -46,7 +46,7 @@
                 <div class="fontitem groupItem"  font_style="${font_style}" font_group_name="${font_group_name}" font_name="${font_name}" font_family="${font_family}" font_postscriptname="${font_postscriptname}" style="font-family: ${group_style} ;">
                     <span> ${font_group_name} </span>
                     <span class="font_number">${font_number}</span>
-                    <div class="opbar"><i class="fa fa-clone act_buttom act_copy" title="复制字族名" data-clipboard-text="${font_family}"></i><i class="fa fa-star-o act_buttom act_fav" title="收藏字体组"></i></div>
+                    <div class="opbar"><i class="fa fa-folder-open-o act_buttom act_group_locate" title="定位字体组"></i><i class="fa fa-info-circle act_buttom act_info" title="字体组信息"></i><i class="fa fa-star-o act_buttom act_fav" title="收藏字体组"></i></div>
                 </div>
             </label>
          </div>
@@ -142,7 +142,7 @@
                             <svg class="ft_svg bm_collapse" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 6h12.4M3.8 10h12.4M3.8 14h7.2"/><path d="M12.9 14.8l2-2 2 2"/></svg>
                             <i class="bm_num">0</i>
                         </div>
-                        <div class="search_buttom ocr_buttom" id="ocr_buttom" title="OCR 识字" aria-label="OCR 识字">
+                        <div class="search_buttom ocr_buttom" id="ocr_buttom" title="OCR 识字（右键设置）" aria-label="OCR 识字">
                             <svg class="ft_svg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.8V5a2 2 0 0 1 2-2h1.8"/><path d="M13.2 3H15a2 2 0 0 1 2 2v1.8"/><path d="M17 13.2V15a2 2 0 0 1-2 2h-1.8"/><path d="M6.8 17H5a2 2 0 0 1-2-2v-1.8"/><path d="M6.8 8h6.4"/><path d="M6.8 12h4.6"/></svg>
                         </div>
                         <div class="search_buttom repair_buttom" id="repair_buttom" title="修补图像" aria-label="修补图像">
@@ -265,34 +265,6 @@
                             title="卸载已不在 Fonts 文件夹里的字体（不会影响文件夹里的字体）"><i class="fa fa-trash-o"></i><span>卸载字体</span></button>
                     </div>
                 </div>
-
-                <h2 title="OCR 识别文字生成文字图层时使用的字体；仅列出 Fonts 字体库中的字体，选择「自动」时优先使用上次生成时使用的字体">OCR 生成图层字体</h2>
-                <div class="lll ocrgenfont_cfg">
-                    <div class="ocrgf" id="ocr_generate_font">
-                        <button type="button" class="ocrgf_btn" id="ocr_generate_font_btn" aria-haspopup="listbox"
-                            aria-expanded="false" title="OCR 生成图层字体（仅列出 Fonts 字体库中的字体）">
-                            <span class="ocrgf_badge" aria-hidden="true"><i class="fa fa-font"></i></span>
-                            <span class="ocrgf_main">
-                                <span class="ocrgf_value">自动（优先上次字体）</span>
-                                <span class="ocrgf_sub">优先使用上次生成文字用的字体</span>
-                            </span>
-                            <i class="fa fa-angle-down ocrgf_arrow" aria-hidden="true"></i>
-                        </button>
-                        <div class="ocrgf_panel hide" id="ocr_generate_font_panel">
-                            <div class="ocrgf_searchbar">
-                                <i class="fa fa-search ocrgf_search_ico" aria-hidden="true"></i>
-                                <input type="text" id="ocr_generate_font_search" class="cook_inp ocrgf_search"
-                                    placeholder="搜索字体名 / 拼音首字母" autocomplete="off">
-                                <button type="button" class="ocrgf_close" id="ocr_generate_font_close" title="收起"><i class="fa fa-angle-up"></i></button>
-                            </div>
-                            <div class="ocrgf_menu" id="ocr_generate_font_menu" role="listbox" aria-label="OCR 生成图层字体"></div>
-                            <div class="ocrgf_foot">
-                                <span class="ocrgf_count"></span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div class="lll uilang_hint_row"><span class="ui_ocrfont_hint">仅列出 Fonts 字体库里的字体。</span></div>
 
                 <h2 title="「功能」栏里显示的标签：在下面输入名称添加，双击标签可改名，右键标签可删除">功能标签</h2>
                 <div class="lll tagmanage">
@@ -526,6 +498,78 @@
                     <button type="button" class="repair_ctx_item" data-act="regen"><i class="fa fa-refresh"></i><span>重新修补</span></button>
                     <button type="button" class="repair_ctx_item" data-act="adopt"><i class="fa fa-check"></i><span>采用</span></button>
                 </div>
+            </div>
+        </div>
+
+        <!-- 筛选栏设置：右键筛选栏按钮进入 -->
+        <div class="page7 tagpage">
+            <div class="ftset_return search_buttom" title="返回主界面"><i class="fa fa-chevron-circle-left"></i></div>
+            <div class="ftset_head">
+                <span class="ftset_head_ico"><i class="fa fa-sliders"></i></span>
+                <div class="ftset_head_text">
+                    <div class="ftset_title">筛选栏设置</div>
+                    <div class="ftset_sub">选择主界面要隐藏或显示的内容，设置自动保存</div>
+                </div>
+            </div>
+            <div class="ftset_list">
+                <div class="ftset_item" data-key="tagsFilterHidden" role="switch" tabindex="0">
+                    <span class="ftset_ico"><i class="fa fa-ban"></i></span>
+                    <span class="ftset_text"><b>隐藏筛选栏</b><small>隐藏顶部整条「功能 / 收藏」筛选栏</small></span>
+                    <span class="ftset_switch"><span class="ftset_thumb"></span></span>
+                </div>
+                <div class="ftset_item" data-key="filterBarHideFunc" role="switch" tabindex="0">
+                    <span class="ftset_ico"><i class="fa fa-filter"></i></span>
+                    <span class="ftset_text"><b>隐藏功能栏</b><small>只隐藏「功能」标签栏，保留收藏栏</small></span>
+                    <span class="ftset_switch"><span class="ftset_thumb"></span></span>
+                </div>
+                <div class="ftset_item" data-key="filterBarHideFav" role="switch" tabindex="0">
+                    <span class="ftset_ico"><i class="fa fa-star"></i></span>
+                    <span class="ftset_text"><b>隐藏收藏栏</b><small>只隐藏「收藏」标签栏，保留功能栏</small></span>
+                    <span class="ftset_switch"><span class="ftset_thumb"></span></span>
+                </div>
+                <div class="ftset_item" data-key="flattenFontGroups" role="switch" tabindex="0">
+                    <span class="ftset_ico"><i class="fa fa-list"></i></span>
+                    <span class="ftset_text"><b>拆开字体组</b><small>不显示字体组，平铺显示组内全部字体</small></span>
+                    <span class="ftset_switch"><span class="ftset_thumb"></span></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- OCR 设置：右键 OCR 图标进入 -->
+        <div class="page8 tagpage">
+            <div class="ocrset_return search_buttom" title="返回主界面"><i class="fa fa-chevron-circle-left"></i></div>
+            <div class="ftset_head">
+                <span class="ftset_head_ico"><i class="fa fa-font"></i></span>
+                <div class="ftset_head_text">
+                    <div class="ftset_title">OCR 设置</div>
+                    <div class="ftset_sub">OCR 识别文字生成文字图层时使用的字体</div>
+                </div>
+            </div>
+            <div class="ocrset_card">
+                <div class="ocrgf" id="ocr_generate_font">
+                    <button type="button" class="ocrgf_btn" id="ocr_generate_font_btn" aria-haspopup="listbox"
+                        aria-expanded="false" title="OCR 生成图层字体（仅列出 Fonts 字体库中的字体）">
+                        <span class="ocrgf_badge" aria-hidden="true"><i class="fa fa-font"></i></span>
+                        <span class="ocrgf_main">
+                            <span class="ocrgf_value">自动（优先上次字体）</span>
+                            <span class="ocrgf_sub">优先使用上次生成文字用的字体</span>
+                        </span>
+                        <i class="fa fa-angle-down ocrgf_arrow" aria-hidden="true"></i>
+                    </button>
+                    <div class="ocrgf_panel hide" id="ocr_generate_font_panel">
+                        <div class="ocrgf_searchbar">
+                            <i class="fa fa-search ocrgf_search_ico" aria-hidden="true"></i>
+                            <input type="text" id="ocr_generate_font_search" class="cook_inp ocrgf_search"
+                                placeholder="搜索字体名 / 拼音首字母" autocomplete="off">
+                            <button type="button" class="ocrgf_close" id="ocr_generate_font_close" title="收起"><i class="fa fa-angle-up"></i></button>
+                        </div>
+                        <div class="ocrgf_menu" id="ocr_generate_font_menu" role="listbox" aria-label="OCR 生成图层字体"></div>
+                        <div class="ocrgf_foot">
+                            <span class="ocrgf_count"></span>
+                        </div>
+                    </div>
+                </div>
+                <div class="lll uilang_hint_row"><span class="ui_ocrfont_hint">仅列出 Fonts 字体库里的字体。</span></div>
             </div>
         </div>
 

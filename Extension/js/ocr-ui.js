@@ -1943,6 +1943,18 @@ $(document).on("mouseleave", "#ocr_buttom", function () {
 $(document).on("click", "#ocr_buttom", function () {
     openOcrPage();
 });
+$(document).on("contextmenu", "#ocr_buttom", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof showAppPage === "function") showAppPage("ocrsettings", true);
+    if (typeof fillOcrGenerateFontPicker === "function") fillOcrGenerateFontPicker();
+    return false;
+});
+$(document).on("click", ".page8 .ocrset_return", function (e) {
+    e.preventDefault();
+    if (typeof showAppPage === "function") showAppPage("main", true);
+    return false;
+});
 
 $(document).on("click", ".ocr_return", function () {
     showAppPage(g_ocrReturn === "settings" ? "settings" : "main");

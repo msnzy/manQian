@@ -25,7 +25,7 @@
 
     // 解析字体 name 表：优先本地化字族名（与 Photoshop 一致），PostScript 名用英文记录
     function parseFontNameTable(buf) {
-        var out = { ps: "", family: "", style: "", full: "", families: [], famLangs: [] };
+        var out = { ps: "", family: "", style: "", full: "", fullLocal: "", families: [], famLangs: [] };
         if (!buf || buf.length < 6) return out;
         var count = buf.readUInt16BE(2);
         var strOff = buf.readUInt16BE(4);
@@ -93,6 +93,8 @@
         out.family = pickLang(16, FAM_LANGS) || pickLang(1, FAM_LANGS) || pickAny(16) || pickAny(1);
         out.style = pickLang(17, [0x409]) || pickLang(2, [0x409]) || pickAny(17) || pickAny(2);
         out.full = pickLang(4, [0x409]) || pickLang(4, FAM_LANGS) || pickAny(4);
+        // 本地化安装完整名称（如「文渊圆体 Heavy」）：优先中文 / 日文 / 韩文名称，再回退英文
+        out.fullLocal = pickLang(4, FAM_LANGS) || pickLang(1, FAM_LANGS) || out.full;
 
         var fams = [];
         var seeds = [out.family, pickLang(16, [0x409]), pickLang(1, [0x409]), pickAny(16), pickAny(1), pickAny(4)];
@@ -205,7 +207,7 @@
                     cps = cb.readUInt32BE(0);
                 }
 
-                var meta = { ps: "", family: "", style: "", full: "", families: [], famLangs: [], lang: "" };
+                var meta = { ps: "", family: "", style: "", full: "", fullLocal: "", weight: 0, families: [], famLangs: [], lang: "" };
                 if (nameRec && nameRec.len > 6) {
                     var nlen = Math.min(nameRec.len, 400000);
                     var nb = B.alloc(nlen);
@@ -215,8 +217,14 @@
                     meta.family = names.family || names.ps || "";
                     meta.style = names.style || "";
                     meta.full = names.full || "";
+                    meta.fullLocal = names.fullLocal || "";
                     meta.families = names.families || [];
                     meta.famLangs = names.famLangs || [];
+                }
+                if (os2 && os2.len >= 6) {
+                    var wb = B.alloc(2);
+                    fs.readSync(fd, wb, 0, 2, os2.off + 4);
+                    meta.weight = wb.readUInt16BE(0) || 0;
                 }
 
                 // OS/2 代码页位最可靠：内置华康字体同时带 0x404/0x804 名字记录，
@@ -449,27 +457,60 @@
         return 0;
     }
 
-    // 文件级排序键：多字体文件（ttc / otc）取文件内第一条记录的 postScriptName
-    function groupEntrySortPS(entry) {
+    function styleWeight(style) {
+        var s = String(style || "").toLowerCase();
+        if (!s) return 0;
+        // 复名字重标记先判断（避免 bold / ultra 等被拆词误判）
+        if (/subold|super[\s_-]?ultra|ultra[\s_-]?extra|超特/.test(s)) return 900;
+        if (/mxbold|中特/.test(s)) return 600;
+        if (/xbold|extrabold|新特/.test(s)) return 850;
+        if (/ubold|ultrabold/.test(s)) return 800;
+        if (/black|heavy|黑体/.test(s)) return 900;
+        if (/semibold|demibold|demi[\s_-]?bold|半粗/.test(s)) return 600;
+        if (/extralight|ultralight|超细|极细|極細/.test(s)) return 200;
+        if (/(^|[^a-z])thin([^a-z]|$)|hairline/.test(s)) return 100;
+        if (/(^|[^a-z])bold([^a-z]|$)|粗/.test(s)) return 700;
+        if (/(^|[^a-z])medium([^a-z]|$)|中/.test(s)) return 500;
+        if (/(^|[^a-z])light([^a-z]|$)|細|细/.test(s)) return 300;
+        if (/ultra|超/.test(s)) return 800;
+        var m = s.match(/(?:^|[^a-z])w(\d{1,2})(?!\d)/);
+        if (m) {
+            var n = parseInt(m[1], 10);
+            if (n >= 1 && n <= 9) return n * 100;
+            if (n >= 10 && n <= 14) return 900;
+        }
+        return 0;
+    }
+
+    // 综合字重：OS/2 字重不是 400（未区分）时以 OS/2 为准；
+    // 否则根据字体名 / 样式里的真实字重语义（Light / Bold / 細 / 中 / 粗 / 超 / 新特 / 超特 / W3…W14）推断。
+    function inferFontWeight(meta) {
+        if (!meta) return 400;
+        var os2 = Number(meta.weight) || 0;
+        if (os2 > 0 && os2 !== 400) return Math.max(1, Math.min(1000, Math.round(os2)));
+        var txt = [meta.style, meta.family, meta.fullLocal, meta.full, meta.ps].join(" ");
+        var inferred = styleWeight(txt);
+        if (inferred > 0) return inferred;
+        return os2 > 0 ? os2 : 400;
+    }
+
+    // 文件级排序键：多字体文件（ttc / otc）取文件内第一条记录的字重
+    function groupEntrySortWeight(entry) {
         var recs = (entry && entry.recs) || [];
         for (var i = 0; i < recs.length; i++) {
-            var ps = psTrimKey(recs[i] && recs[i].postScriptName);
-            if (ps) return ps;
+            var w = Number(recs[i] && recs[i].weight) || 0;
+            if (w > 0) return w;
+            w = styleWeight(recs[i] && recs[i].style);
+            if (w > 0) return w;
         }
-        return "";
+        return 400;
     }
 
     function compareGroupFileEntries(a, b) {
-        var pa = groupEntrySortPS(a);
-        var pb = groupEntrySortPS(b);
-        if (!pa || !pb) {
-            if (!pa && pb) return 1;
-            if (pa && !pb) return -1;
-        } else {
-            var c = comparePostScriptName(pa, pb);
-            if (c) return c;
-        }
-        // 排序键相同（重复 postScriptName 或都缺失）时按文件名不区分大小写打破平分
+        var wa = groupEntrySortWeight(a);
+        var wb = groupEntrySortWeight(b);
+        if (wa !== wb) return wa < wb ? -1 : 1;
+        // 字重相同按文件名不区分大小写打破平分
         var na = String(a && a.name || "");
         var nb = String(b && b.name || "");
         var la = na.toLowerCase();
@@ -520,7 +561,9 @@
             var full = meta.full || meta.family || meta.ps || base;
             out.push({
                 name: full,
+                displayName: meta.fullLocal || full || fam,
                 family: fam,
+                weight: inferFontWeight(meta),
                 postScriptName: ps,
                 style: meta.style || "Regular",
                 file: fileName,
