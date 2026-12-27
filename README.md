@@ -23,8 +23,6 @@
 <tr>
 <td colspan="17" align="center">
 
-<video src="https://github.com/user-attachments/assets/9a955a97-2269-4808-8a50-a075987e7b23" controls autoplay muted loop playsinline width="720"></video>
-
 </td>
 </tr>
 </table>
