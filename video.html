@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>漫嵌 · 功能视频</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0d1117; color: #e6edf3; font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 20px 14px 32px; }
+  .bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 2px; margin-bottom: 14px; font-size: 14px; }
+  .bar button { background: none; border: 0; color: #79c0ff; cursor: pointer; padding: 6px 8px; font: inherit; }
+  .bar button:hover { color: #fff; }
+  .bar button.active { color: #fff; font-weight: 700; border-bottom: 2px solid #58a6ff; }
+  .bar .sep { color: #484f58; padding: 6px 0; }
+  .stage { background: #000; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; text-align: center; }
+  video { display: block; width: 100%; max-height: 72vh; background: #000; }
+  .title { margin: 0 0 12px; text-align: center; font-size: 20px; font-weight: 600; }
+  .tip { margin-top: 10px; text-align: center; font-size: 12px; color: #8b949e; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 class="title">漫嵌 · 功能视频</h1>
+  <div class="bar" id="bar"></div>
+  <div class="stage"><video id="video" controls autoplay muted loop playsinline preload="metadata"></video></div>
+  <div class="tip" id="tip">点击上方功能名称切换视频</div>
+</div>
+<script>
+(function () {
+  var ITEMS = [
+    { id: "1", name: "定位字体", file: "定位字体功能.mp4" },
+    { id: "2", name: "字体检测", file: "字体检测功能.mp4" },
+    { id: "3", name: "查看当前字体", file: "查看当前字体功能.mp4" },
+    { id: "4", name: "隐藏筛选栏", file: "隐藏筛选栏功能.mp4" },
+    { id: "5", name: "搜索字体", file: "搜索字体功能.mp4" },
+    { id: "6", name: "OCR 识别", file: "ocr识别功能.mp4" },
+    { id: "7", name: "修补图像", file: "修补图像功能.mp4" },
+    { id: "8", name: "设置功能", file: "设置功能.mp4" },
+    { id: "9", name: "下拉框功能", file: "下拉框功能.mp4" }
+  ];
+  var bar = document.getElementById("bar");
+  var video = document.getElementById("video");
+  var tip = document.getElementById("tip");
+  var current = "7";
+  function find(id) {
+    for (var i = 0; i < ITEMS.length; i++) if (ITEMS[i].id === id) return ITEMS[i];
+    return null;
+  }
+  function renderBar() {
+    bar.innerHTML = "";
+    ITEMS.forEach(function (it, idx) {
+      if (idx > 0) {
+        var sep = document.createElement("span");
+        sep.className = "sep";
+        sep.textContent = "|";
+        bar.appendChild(sep);
+      }
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = it.name;
+      b.setAttribute("data-id", it.id);
+      if (it.id === current) b.className = "active";
+      b.addEventListener("click", function () { select(it.id, true); });
+      bar.appendChild(b);
+    });
+  }
+  function select(id, fromClick) {
+    var it = find(id) || ITEMS[6];
+    current = it.id;
+    video.src = encodeURI("Github功能视频/" + it.file);
+    tip.textContent = it.name + "（" + it.file + "）";
+    try { video.currentTime = 0; video.play(); } catch (e) { }
+    if (fromClick && window.history && history.replaceState) {
+      try { history.replaceState(null, "", "?v=" + encodeURIComponent(it.id)); } catch (e2) { }
+    }
+    renderBar();
+  }
+  var q = "";
+  try {
+    var m = /[?&]v=([^&]+)/.exec(location.search || "");
+    if (m) q = decodeURIComponent(m[1]);
+  } catch (e) { q = ""; }
+  select(find(q) ? q : "7", false);
+})();
+</script>
+</body>
+</html>
