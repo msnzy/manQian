@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>漫嵌 1.6 · 面板预览</title>
+    <style>
+        html,
+        body {
+            height: 100%;
+            margin: 0;
+        }
+
+        body {
+            display: flex;
+            align-items: flex-start;
+            justify-content: center;
+            gap: 22px;
+            padding: 26px 18px;
+            box-sizing: border-box;
+            background: #26282b;
+            color: #cfd3d8;
+            font: 13px/1.6 "Microsoft YaHei", -apple-system, Segoe UI, sans-serif;
+        }
+
+        .stage {
+            flex: 0 0 auto;
+            padding: 10px;
+            border-radius: 10px;
+            background: linear-gradient(180deg, #35383c, #2c2f33);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(255, 255, 255, .06);
+        }
+
+        .stage iframe {
+            display: block;
+            width: 350px;
+            height: 820px;
+            border: 0;
+            border-radius: 4px;
+            background: #ffffff;
+            box-shadow: 0 0 0 1px rgba(0, 0, 0, .45);
+        }
+
+        .side {
+            max-width: 340px;
+            padding-top: 4px;
+        }
+
+        .side h1 {
+            margin: 0 0 10px;
+            font-size: 15px;
+            font-weight: 600;
+            color: #eef1f4;
+        }
+
+        .side p {
+            margin: 0 0 10px;
+            color: #9aa1a9;
+        }
+
+        .side code {
+            padding: 1px 5px;
+            border-radius: 4px;
+            background: rgba(255, 255, 255, .1);
+            color: #d7e5f3;
+            font-size: 12px;
+        }
+
+        .side ul {
+            margin: 0;
+            padding-left: 18px;
+            color: #9aa1a9;
+        }
+
+        .side li {
+            margin-bottom: 5px;
+        }
+
+        .side b {
+            color: #cdd6e0;
+            font-weight: 600;
+        }
+
+        .tag {
+            display: inline-block;
+            margin-bottom: 12px;
+            padding: 2px 8px;
+            border-radius: 10px;
+            background: rgba(90, 160, 220, .18);
+            color: #8fc2ea;
+            font-size: 11px;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="stage">
+        <iframe src="index.html" title="漫嵌 面板预览"></iframe>
+    </div>
+
+    <div class="side">
+        <div class="tag">CEP 模拟环境</div>
+        <h1>漫嵌 1.6 面板预览</h1>
+        <p>这个页面只是把 <code>index.html</code> 塞进一个 350px 宽的外框里，方便在 VS Code / 浏览器里看真实面板尺寸。</p>
+        <ul>
+            <li><b>不伪造字体</b>：预览环境没有真实 Photoshop，字体列表为空，只用来检查界面与交互；真实字体请在 Photoshop 面板里看。</li>
+            <li><b>数据</b>：设置存在浏览器的 <code>localStorage</code>，刷新后还在。</li>
+            <li><b>重置</b>：控制台执行 <code>localStorage.removeItem("__ft_preview_fs__")</code> 再刷新即可。</li>
+            <li><b>真机无影响</b>：Photoshop 里 <code>window.__adobe_cep__</code> 已存在，模拟脚本会直接跳过。</li>
+        </ul>
+    </div>
+</body>
+
+</html>

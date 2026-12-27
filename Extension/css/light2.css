@@ -1,0 +1,135 @@
+.fontitem:not(.pick):not(.pickG) {
+    background-color: #ebeae6;
+    color: #2f3a46;
+}
+
+.group>.fontitem:hover:not(.pick):not(.pickG), .group label .fontitem:hover:not(.pick):not(.pickG), .fontitem:hover:not(.pick):not(.pickG) {
+    background-color: #f5f4f1;
+}
+
+/* 字体选中：柔和蓝底 + 更粗的左侧蓝条 + 细描边，与浅灰白悬停态明确区分 */
+.group>.pick,
+.pick {
+    background-color: #c9ddf2;
+    color: #173a5e;
+    box-shadow: inset 4px 0 0 #2f8be0, inset 0 0 0 1px rgba(47, 139, 224, 0.45);
+}
+
+/* 字体组选中：柔和琥珀底 + 更粗的左侧橙线 + 细描边，与悬停态明确区分 */
+.fontlist .group>label>.fontitem.groupItem.pickG,
+.fontlist_search .group>label>.fontitem.groupItem.pickG {
+    background-color: #f0d195;
+    color: #1c1917;
+    box-shadow: inset 4px 0 0 #dd9612, inset 0 0 0 1px rgba(221, 150, 18, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(90, 70, 30, 0.16);
+}
+
+.group>.fontitem:not(.pick):not(.pickG) {
+    background-color: #e2e0db;
+}
+
+/* 字体组标题：暖色色带 + 深色粗体，与普通字体行的冷灰卡片区分 */
+.fontlist .group>label>.fontitem.groupItem,
+.fontlist_search .group>label>.fontitem.groupItem {
+    background-color: #d6cfc2;
+    background-image: none;
+    color: #1c1917;
+}
+
+:checked + .group label .fontitem:not(.pickG) {
+    box-shadow: none;
+}
+
+.chosebar {
+    border-color: rgba(124, 124, 124, 0.36);
+}
+
+
+.rito-button-bar .rito-button-bar-item {
+    background-color: #D7D5D5;
+    box-shadow: inset 0 1px #D7D5D5;
+    border: 1px solid rgba(92, 92, 92, 0.43);
+}
+
+/* 选中操作栏：与 light2 列表协调的暖灰白浮层 */
+.editmod {
+    background-color: #f5f4f1;
+    background-image: -webkit-linear-gradient(top, rgba(255, 255, 255, 0.88), rgba(240, 239, 235, 0.96));
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(240, 239, 235, 0.96));
+    border-color: rgba(15, 23, 42, 0.12);
+}
+
+.rito-button {
+    background-color: #D7D7D7;
+    box-shadow: inset 0 1px #D7D7D7;
+    border: 1px solid rgba(124, 119, 119, 0.55);
+}
+
+.rito-button:hover {
+    background-color: #e5e5e5;
+    box-shadow: inset 0 1px #e5e5e5;
+}
+
+.rito-button-bar .rito-button-bar-item:hover {
+    background: #DDDDDD;
+}
+
+.rito-button-bar :checked + .rito-button-bar-item {
+    background: #BDBDBD;
+    color: #414141;
+    box-shadow: inset 0 2px 1px rgba(0, 0, 0, 0.08);
+}
+
+:checked + .rito-button.chooser, :checked + .rito-button.chooser_all {
+    color: #E4E7EA;
+    background-color: #3980c3;
+    text-shadow: 0 0 1px rgba(0, 0, 0, 0.13);
+    box-shadow: inset 0 1px 0px rgba(10, 42, 37, 0.28);
+    border-color: #4683B3;
+}
+
+
+.redbut {
+    background-color: rgb(221, 190, 191);
+    color: rgba(152, 81, 81, 0.98);
+    border-color: rgb(226, 151, 151);
+    text-shadow: none;
+    box-shadow: none;
+}
+
+.eop_buttom, .spead_buttom, .filter_buttom,.search_buttom {
+    text-shadow: 0 1px 1px #CBCBCB;
+}
+
+
+:checked + .rito-button.chooser_all {
+    background-color: #8290aa;
+    border-color: #5d7786;
+}
+
+
+::-webkit-input-placeholder {
+    color: rgba(124, 124, 124, 0.93);
+}
+
+.topcoat-text-input,
+.topcoat-text-input--large,
+.topcoat-text-input:focus,
+.topcoat-text-input--large:focus
+{
+    background-color: #E2E2E2;
+}
+/* 顶部工具栏：补上定位/主题按钮 */
+.reset_buttom,
+.theme_toggle_buttom {
+    text-shadow: 0 1px 1px #CBCBCB;
+}
+/* 设置页功能标签：浅色主题下的分组外壳与隐藏态 */
+.tagmanage .tm_group {
+    border-color: rgba(125, 138, 150, 0.34);
+    background-color: rgba(120, 140, 160, 0.10);
+}
+
+.tagmanage .tm_group.tm_hidden_bar {
+    border-color: rgba(124, 124, 124, 0.3);
+    background-color: rgba(120, 124, 128, 0.07);
+}

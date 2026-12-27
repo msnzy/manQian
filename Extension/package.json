@@ -1,0 +1,9 @@
+{
+  "name": "manqian-fonttags",
+  "version": "1.6.0",
+  "private": true,
+  "description": "漫嵌（ManQian）Photoshop CEP 面板：字体管理 / OCR / 漫画修补（离线运行）",
+  "dependencies": {
+    "pinyin": "2.11.2"
+  }
+}

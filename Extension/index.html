@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="data:,">
+
+    <script type="text/javascript">window.module = undefined</script>
+    <!-- VS Code / 浏览器预览用的 CEP 模拟：真机（Photoshop）里会自动跳过 -->
+    <script src="js/preview-mock.js" type="text/javascript"></script>
+    <script src="js/jquery-2.1.4.min.js" type="text/javascript"></script>
+    <script src="js/jquery.tmpl.js" type="text/javascript"></script>
+    <script src="js/jquery.nicescroll.min.js" type="text/javascript"></script>
+    <script src="js/CSInterface.js" type="text/javascript"></script>
+    <script src="js/wanakana.js" type="text/javascript"></script>
+    <!-- 拼音首字母搜索由 node_modules/pinyin 提供（js/search-ui.js 里 require("pinyin")） -->
+    <link rel="stylesheet" href="font/font-awesome/css/font-awesome.min.css">
+    <link id="css_topcoat" rel="stylesheet" href="css/topcoat-desktop-light.css" />
+    <link rel="stylesheet" href="css/rito.css">
+    <link rel="stylesheet" href="css/panel.css" />
+    <link rel="stylesheet" id="css_dark" />
+    <link id="css_psui" rel="stylesheet" href="css/PS_theme.css" />
+
+
+    <!--模板-->
+    <script id="tmpl_info_box" type="text/x-jquery-tmpl">
+       <div class="info_box">
+           <ul class="info_static">
+               <li><span class="info_label" title="名称">名称</span><span class="info_val info_name_val" title="双击重命名，单击复制">${family}</span></li>
+               <li><span class="info_label" title="PostScriptName">PostScript</span><span class="cantedit info_val" title="点击复制">${PostScriptName}</span></li>
+           </ul>
+      </div>
+    </script>
+
+    <!--标签大类里的一行（语言 / 自定义 / 用户新建的大类都走这个模板）-->
+    <script id="tmpl_info_row" type="text/x-jquery-tmpl">
+        <li><span class="info_label" title="${label}">${label}</span><span class="info_val" title="点击复制">${value}</span></li>
+    </script>
+
+
+    <script id="tmpl_fontlist_group" type="text/x-jquery-tmpl">
+
+        <input type="checkbox" id="cgroup${group_id}" checked="checked"  class="group_inp">
+        <div class="group" id="group${group_id}">
+            <label for="cgroup${group_id}">
+                <div class="fontitem groupItem"  font_style="${font_style}" font_group_name="${font_group_name}" font_name="${font_name}" font_family="${font_family}" font_postscriptname="${font_postscriptname}" style="font-family: ${group_style} ;">
+                    <span> ${font_group_name} </span>
+                    <span class="font_number">${font_number}</span>
+                    <div class="opbar"><i class="fa fa-clone act_buttom act_copy" title="复制字族名" data-clipboard-text="${font_family}"></i><i class="fa fa-star-o act_buttom act_fav" title="收藏字体组"></i></div>
+                </div>
+            </label>
+         </div>
+
+
+    </script>
+
+
+    <script id="tmpl_bar_item" type="text/x-jquery-tmpl">
+        <input type="checkbox" id="ctag_${bar}_${name}" class="chooser_input" data-tag="${name}">
+        <label for="ctag_${bar}_${name}" id="ltag_${bar}_${name}" class="rito-button chooser" title="${name}"><span class="chooser_txt">${name}</span></label>
+    </script>
+
+    <script id="tmpl_bar_item_all" type="text/x-jquery-tmpl">
+        <input type="checkbox" id="ctag_all_${bar}" class="chooser_input input_all">
+        <label for="ctag_all_${bar}" class="rito-button chooser_all">全部</label>
+    </script>
+
+
+    <title>漫嵌</title>
+</head>
+
+<body spellcheck="false" class="ft-page-main">
+
+    <!--<div class="topnav">-->
+    <!--<nav class="topcoat-button-bar">-->
+
+    <!--<label class="topcoat-button-bar__item" for="tagbut1">-->
+    <!--<input type="radio" id="tagbut1" checked="checked">-->
+    <!--<button class="topcoat-button-bar__button" > 浏览 </button>-->
+    <!--</label>-->
+
+
+    <!--<label class="topcoat-button-bar__item"  for="tagbut3">-->
+    <!--<input type="radio"  id="tagbut3">-->
+    <!--<button class="topcoat-button-bar__button"  > 设置 </button>-->
+    <!--</label>-->
+    <!--</nav>-->
+
+    <!--<hr/>-->
+    <!--</div>-->
+
+    <div class="load_screen">
+        <div class="loader" title="1">
+            <svg version="1.1" id="loader-1" xmlns="http://www.w3.org/2000/svg"
+                xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" width="40px" height="40px"
+                viewBox="0 0 50 50" style="enable-background:new 0 0 50 50;" xml:space="preserve">
+                <path fill="#000"
+                    d="M25.251,6.461c-10.318,0-18.683,8.365-18.683,18.683h4.068c0-8.071,6.543-14.615,14.615-14.615V6.461z">
+                    <animateTransform attributeType="xml" attributeName="transform" type="rotate" from="0 25 25"
+                        to="360 25 25" dur="0.6s" repeatCount="indefinite" />
+                </path>
+            </svg>
+        </div>
+    </div>
+
+    <div class="tagpage_box">
+
+        <div class="page1 tagpage" id="test">
+
+
+            <!-- 顶部工具栏：一整条统一胶囊工具栏（左图标 + 搜索 + 右图标） -->
+            <div class="topnav">
+                <div class="topnav_bar">
+                    <!-- 左侧工具组：定位字体 / 字体检测 / 当前文档字体 / 显示隐藏筛选栏 -->
+                    <div class="topnav_group tg_left">
+                        <div class="reset_buttom" title="定位当前图层字体（仅 Fonts 字体库）">
+                            <i class="fa fa-crosshairs"></i>
+                        </div>
+                        <div class="search_buttom fontcheck_buttom" id="fontcheck_buttom" title="字体检测（仅识别 Fonts 字体库）">
+                            <svg class="ft_svg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.6" cy="8.6" r="4.9"/><path d="M12.3 12.3l4 4"/><path d="M6.6 11.4l2-5 2 5"/><path d="M7.3 9.9h2.6"/></svg>
+                        </div>
+                        <div class="search_buttom docfont_buttom" id="docfont_buttom" title="只看当前文档字体（仅匹配 Fonts 字体库）">
+                            <svg class="ft_svg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.8H5.3a1.5 1.5 0 0 0-1.5 1.5v11.4a1.5 1.5 0 0 0 1.5 1.5h9.4a1.5 1.5 0 0 0 1.5-1.5V7.8z"/><path d="M11.2 2.8v5h5"/><path d="M7.1 14.2l2.1-5.4 2.1 5.4"/><path d="M7.8 12.5h2.8"/></svg>
+                            <i class="df_num hide">0</i>
+                        </div>
+                        <span class="topnav_sep" aria-hidden="true"></span>
+                        <div class="filter_buttom" title="显示/隐藏筛选栏" aria-label="显示或隐藏筛选栏">
+                            <svg class="ft_svg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 4.2h13.6l-5.1 6v4.9l-3.4 1.5v-6.4z"/></svg>
+                        </div>
+                    </div>
+                    <!-- 中间搜索区：与整条工具栏融为一体，仅用细线分隔 -->
+                    <div class="search_field">
+                        <span class="search_ico" aria-hidden="true">
+                            <svg class="ft_svg" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.7" cy="8.7" r="4.7"/><path d="M12.2 12.2l4 4"/></svg>
+                        </span>
+                        <input type="text" class="cook_inp search_inp" value="" placeholder="搜索字体" />
+                    </div>
+                    <!-- 右侧操作组：更多（按需出现）/ OCR 识字 / 新建字体组 / 展开收起组 / 设置 -->
+                    <div class="topnav_group tg_right">
+                        <div class="search_buttom barmore_buttom hide" id="barmore_buttom" title="展开更多标签">
+                            <svg class="ft_svg bm_expand" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 6h12.4M3.8 10h12.4M3.8 14h7.2"/><path d="M12.9 12.8l2 2 2-2"/></svg>
+                            <svg class="ft_svg bm_collapse" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 6h12.4M3.8 10h12.4M3.8 14h7.2"/><path d="M12.9 14.8l2-2 2 2"/></svg>
+                            <i class="bm_num">0</i>
+                        </div>
+                        <div class="search_buttom ocr_buttom" id="ocr_buttom" title="OCR 识字" aria-label="OCR 识字">
+                            <svg class="ft_svg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.8V5a2 2 0 0 1 2-2h1.8"/><path d="M13.2 3H15a2 2 0 0 1 2 2v1.8"/><path d="M17 13.2V15a2 2 0 0 1-2 2h-1.8"/><path d="M6.8 17H5a2 2 0 0 1-2-2v-1.8"/><path d="M6.8 8h6.4"/><path d="M6.8 12h4.6"/></svg>
+                        </div>
+                        <div class="search_buttom repair_buttom" id="repair_buttom" title="修补图像" aria-label="修补图像">
+                            <svg class="ft_svg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 15.8l7.6-7.6"/><path d="M10.2 6.6l3.2 3.2 2.4-2.4a1.4 1.4 0 0 0 0-2l-1.2-1.2a1.4 1.4 0 0 0-2 0z"/><path d="M13.4 3.5v2.2M12.3 4.6h2.2"/><path d="M16.2 8.6v2M15.2 9.6h2"/><path d="M7.3 3.9v1.8M6.4 4.8h1.8"/></svg>
+                        </div>
+                        <span class="topnav_sep" aria-hidden="true"></span>
+                        <div class="spead_buttom" title="展开所有组" aria-label="展开或收起所有字体组">
+                            <svg class="ft_svg sp_expand" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 6.4L10 11l4.6-4.6"/><path d="M5.4 11.4L10 16l4.6-4.6"/></svg>
+                            <svg class="ft_svg sp_collapse" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 8.6L10 4l4.6 4.6"/><path d="M5.4 13.6L10 9l4.6 4.6"/></svg>
+                        </div>
+                        <div class="search_buttom" title="设置" id="setting_buttom" aria-label="设置">
+                            <svg class="ft_svg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5"/><circle cx="10" cy="10" r="2"/><path d="M10 2.2V5M10 15v2.8M2.2 10H5M15 10h2.8M4.5 4.5l2 2M13.5 13.5l2 2M15.5 4.5l-2 2M6.5 13.5l-2 2"/></svg>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="chosebar_box" oncontextmenu="return false">
+                <div class="chosebar" id="bar_lang">
+                    <div class="title"><span>功能</span></div>
+
+                    <input type="checkbox" id="dd" checked="checked">
+                    <label for="dd" class="bar_switch" title="展开/收起该栏标签"><i class="fa fa-angle-double-down"></i></label>
+                    <div class="bottom_bar">
+
+                    </div>
+                </div>
+                <div class="chosebar" id="bar_fav">
+                    <div class="title"><span>收藏</span></div>
+
+                    <input type="checkbox" id="dd6" checked="checked">
+                    <label for="dd6" class="bar_switch" title="展开/收起该栏标签"><i class="fa fa-angle-double-down"></i></label>
+                    <div class="bottom_bar"></div>
+                </div>
+            </div>
+
+            <div class="midbox">
+
+                <div class="fontlist_box">
+                    <div class="topsl hide"></div>
+                    <div class="fontlist"></div>
+                    <div class="fontlist_search"></div>
+                </div>
+
+                <div class="editmod">
+
+                    <div class="edit_row">
+                        <div class="pickbox">
+                            <span class="pick_label">已选</span>
+                            <span class="picknumber">0</span>
+                            <span class="pickunit"><span class="pickunit_g"></span><span class="pickunit_f"></span></span>
+                        </div>
+
+                        <div class="pick_group_actions hide">
+                            <button class="rito-button act_group_rename" title="重命名选中的字体组"><i class="fa fa-pencil"></i><span>重命名</span></button>
+                            <button class="rito-button act_group_sort" title="按 postScriptName 中的数字自然排序"><i class="fa fa-sort-amount-asc"></i><span>排序</span></button>
+                            <button class="rito-button act_group_dissolve" title="解散选中的字体组，组内字体回到列表（点两次确认）"><i class="fa fa-trash-o"></i><span>解散</span></button>
+                            <button class="rito-button act_group_create hide" title="把选中的字体放进一个新的字体组"><i class="fa fa-folder-o"></i><span>创建字体组</span></button>
+                            <button class="rito-button act_font_out hide" title="把选中的字体从所在字体组移除，放回字体列表"><i class="fa fa-level-up"></i><span>移除</span></button>
+                        </div>
+
+                        <div class="pick_hint" title="Shift + 单击可以选择一段；按住任意字体拖动可以排序，拖到字体组上可以移进去">
+                            <i class="fa fa-arrows-v"></i> Shift 可连选，拖动可排序
+                        </div>
+                    </div>
+
+                </div>
+
+                <div class="foot">
+                    <div class="rito-button-bar font_name_display">
+                        <input type="radio" name="view-bar" checked="checked" id="view_mod2_inp">
+                        <label class="rito-button-bar-item rito-button" for="view_mod2_inp" id="view_mod2">名称</label>
+                        <input type="radio" name="view-bar" id="previewON">
+                        <label class="rito-button-bar-item rito-button" for="previewON" id="view_mod3">预览</label>
+                    </div>
+                    <input type="text" class="cook_inp preview_text" placeholder="预览文字" value="">
+
+                    <div class="sizeranger">
+                        <button class="rito-button size_btn" id="size_down" title="减小字号">−</button>
+                        <span class="srang">16</span>
+                        <button class="rito-button size_btn" id="size_up" title="增大字号">+</button>
+                    </div>
+                </div>
+            </div>
+
+
+        </div>
+
+        <div class="page2 tagpage">
+
+            <input type="checkbox" id="spoiler1" />
+            <label for="spoiler1"><span class="spoiler_open">-</span><span class="spoiler_close">+</span>&nbsp;
+            </label>
+            <div class="spoiler">
+
+            </div>
+
+
+        </div>
+        <div class="page3 tagpage">
+
+            <div class="return_buttom search_buttom" title="返回"><i class="fa  fa-chevron-circle-left"></i></div>
+            <div class="setting_page_title"><i class="fa  fa-cog"></i> 设置</div>
+            <div class="opbox">
+
+                <h2>字体库</h2>
+                <div class="lll fontlib_card" id="font_lib_card">
+                    <div class="fontlib_head" title="可以将字体拖入插件界面安装">
+                        <span class="fontlib_ico" aria-hidden="true"><i class="fa fa-folder-open" title="可以将字体拖入插件界面安装"></i></span>
+                        <div class="fontlib_head_text">
+                            <span class="fontlib_title" title="可以将字体拖入插件界面安装">Fonts 字体库</span>
+                            <span class="fontlib_sub">插件唯一字体来源</span>
+                        </div>
+                        <span class="fontlib_count" id="font_lib_count">0 个字体</span>
+                    </div>
+                    <div class="fontlib_actions">
+                        <button class="rito-button fontlib_install" id="font_lib_open_btn" type="button"
+                            title="打开 Fonts 字体文件夹；把字体文件拖进去会自动安装到系统"><i class="fa fa-folder-open-o"></i><span>打开文件夹</span></button>
+                        <button class="rito-button fontlib_uninstall" id="font_lib_uninstall_btn" type="button"
+                            title="卸载已不在 Fonts 文件夹里的字体（不会影响文件夹里的字体）"><i class="fa fa-trash-o"></i><span>卸载字体</span></button>
+                    </div>
+                </div>
+
+                <h2 title="OCR 识别文字生成文字图层时使用的字体；仅列出 Fonts 字体库中的字体，选择「自动」时优先使用上次生成时使用的字体">OCR 生成图层字体</h2>
+                <div class="lll ocrgenfont_cfg">
+                    <div class="ocrgf" id="ocr_generate_font">
+                        <button type="button" class="ocrgf_btn" id="ocr_generate_font_btn" aria-haspopup="listbox"
+                            aria-expanded="false" title="OCR 生成图层字体（仅列出 Fonts 字体库中的字体）">
+                            <span class="ocrgf_badge" aria-hidden="true"><i class="fa fa-font"></i></span>
+                            <span class="ocrgf_main">
+                                <span class="ocrgf_value">自动（优先上次字体）</span>
+                                <span class="ocrgf_sub">优先使用上次生成文字用的字体</span>
+                            </span>
+                            <i class="fa fa-angle-down ocrgf_arrow" aria-hidden="true"></i>
+                        </button>
+                        <div class="ocrgf_panel hide" id="ocr_generate_font_panel">
+                            <div class="ocrgf_searchbar">
+                                <i class="fa fa-search ocrgf_search_ico" aria-hidden="true"></i>
+                                <input type="text" id="ocr_generate_font_search" class="cook_inp ocrgf_search"
+                                    placeholder="搜索字体名 / 拼音首字母" autocomplete="off">
+                                <button type="button" class="ocrgf_close" id="ocr_generate_font_close" title="收起"><i class="fa fa-angle-up"></i></button>
+                            </div>
+                            <div class="ocrgf_menu" id="ocr_generate_font_menu" role="listbox" aria-label="OCR 生成图层字体"></div>
+                            <div class="ocrgf_foot">
+                                <span class="ocrgf_count"></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="lll uilang_hint_row"><span class="ui_ocrfont_hint">仅列出 Fonts 字体库里的字体。</span></div>
+
+                <h2 title="「功能」栏里显示的标签：在下面输入名称添加，双击标签可改名，右键标签可删除">功能标签</h2>
+                <div class="lll tagmanage">
+                    <div class="tm_hint">拖动排序 · 双击改名 · 右键可删除</div>
+                </div>
+
+                <h2 title="字体列表里字体名称的显示方式：默认「界面字体」名称统一用清晰易读的界面字体；选「字体本身」保持原有字体效果（预览模式仍显示真实字体）">列表名称字体</h2>
+                <div class="lll fontname_cfg">
+                    <button class="rito-button ui_fontname_opt on" type="button" data-fontname="ui"
+                        title="字体列表里的名称统一用清晰易读的界面字体显示，装饰性/空心字体更易读；预览模式不受影响"><span>界面字体</span></button>
+                    <button class="rito-button ui_fontname_opt" type="button" data-fontname="font"
+                        title="字体列表里的名称用字体本身渲染，所见即所得"><span>字体本身</span></button>
+                </div>
+                <div class="lll uilang_hint_row"><span class="ui_fontname_hint">只影响「名称」视图。</span></div>
+
+                <h2 title="插件界面的配色方案：可以跟随 Photoshop，也可以固定为浅色或深色">主题</h2>
+                <div class="lll theme_cfg">
+                    <button class="rito-button ui_theme_opt on" type="button" data-theme="auto"
+                        title="跟随 Photoshop 界面自动切换浅色 / 深色"><span>跟随 PS</span></button>
+                    <button class="rito-button ui_theme_opt" type="button" data-theme="light"
+                        title="固定使用浅色界面"><span>浅色</span></button>
+                    <button class="rito-button ui_theme_opt" type="button" data-theme="dark"
+                        title="固定使用深色界面"><span>深色</span></button>
+                </div>
+                <div class="lll uilang_hint_row"><span class="ui_theme_hint">选择插件界面使用的主题配色。</span></div>
+
+                <h2 title="插件界面文字的显示语言：默认跟随系统（繁体环境显示繁体），也可以固定为简体或繁体。只影响界面文字，字体名、标签、预览文字等用户内容不会被改动">界面语言</h2>
+                <div class="lll uilang_cfg">
+                    <button class="rito-button ui_lang_opt on" type="button" data-uilang="auto"
+                        title="跟随 Photoshop 的界面语言：繁体环境显示繁体，其它环境显示简体"><span>跟随系统</span></button>
+                    <button class="rito-button ui_lang_opt" type="button" data-uilang="sc"
+                        title="界面文字固定显示为简体中文"><span>简体中文</span></button>
+                    <button class="rito-button ui_lang_opt" type="button" data-uilang="tc"
+                        title="界面文字固定显示为繁体中文（台湾用语）"><span>繁體中文</span></button>
+                </div>
+                <div class="lll uilang_hint_row"><span class="ui_lang_hint"></span></div>
+
+                <h2 title="备份：把设置和 Fonts 字体库（字体文件 + 分组 / 标签）打包成一个 zip；另一个用户导入后即可全部恢复。恢复默认只重置设置，不动字体库">备份</h2>
+                <div class="lll settings_io_card" id="settings_io_card">
+                    <div class="settings_io_actions">
+                        <button class="rito-button" id="settings_export_btn" type="button" title="导出全量备份（设置 + Fonts 字体库）为 zip 文件"><i class="fa fa-download" aria-hidden="true"></i><span>导出备份</span></button>
+                        <button class="rito-button" id="settings_import_btn" type="button" title="从 zip 备份文件恢复全部内容（设置 + 字体库）"><i class="fa fa-upload" aria-hidden="true"></i><span>导入备份</span></button>
+                        <button class="rito-button settings_reset_btn" id="settings_reset_btn" type="button" title="恢复默认设置（不会删除 Fonts 字体库）"><i class="fa fa-undo" aria-hidden="true"></i><span>恢复默认</span></button>
+                    </div>
+                </div>
+
+            </div>
+
+        </div>
+
+        <!-- 字体检测：独立页面（顶部只放两个按钮，不要标题图标） -->
+        <div class="page4 tagpage">
+            <div class="fcp_return search_buttom" title="返回设置"><i class="fa fa-chevron-circle-left"></i></div>
+
+            <div class="opbox fcp_opbox">
+                <div class="fcp_bar">
+                    <button class="rito-button fc_run" id="fontcheck_run" title="重新扫描当前文档里的所有文字图层，刷新每个图层使用的字体"><i class="fa fa-refresh"></i><span>重新检测</span></button>
+                    <button class="rito-button fc_copy hide" id="fontcheck_copy" title="把检测结果复制成文本"><i class="fa fa-clipboard"></i><span>复制结果</span></button>
+                    <button class="rito-button fc_locate_layer hide" id="fontcheck_locate_layer" title="定位到 Photoshop 里当前选中的文字图层"><i class="fa fa-crosshairs"></i><span>定位图层</span></button>
+                </div>
+                <div class="fc_clipbar hide" id="fc_clipbar">
+                    <i class="fa fa-clone"></i>
+                    <span class="fc_clip_text">已复制字体：<b class="fc_clip_name"></b></span>
+                    <i class="fa fa-times fc_clip_clear" id="fc_clip_clear" title="清空已复制的字体"></i>
+                </div>
+                <div class="fc_result" id="fontcheck_result"></div>
+            </div>
+        </div>
+
+        <!-- OCR 识字：识别 Photoshop 选区里的文字（PP-OCRv6 medium）——文本面板 -->
+        <div class="page5 tagpage">
+            <div class="ocr_return search_buttom" title="返回"><i class="fa fa-chevron-circle-left"></i></div>
+
+            <div class="opbox ocr_opbox">
+                <div class="ocr_bar">
+                    <button type="button" class="rito-button ocr_run" id="ocr_run" title="识别 Photoshop 当前选区里的文字（Ctrl+Enter）">
+                        <svg class="ocr_svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 9h8"/><path d="M8 12.5h5"/><path d="M8 16h8"/></svg>
+                        <span>开始识别</span>
+                    </button>
+                </div>
+
+                <div class="ocr_doc" id="ocr_doc">
+                    <div class="ocr_doc_head">
+                        <span id="ocr_doc_title">识别文本面板</span>
+                        <div class="ocr_doc_actions">
+                            <button type="button" class="ocr_doc_act" id="ocr_select_all" title="全选当前所有识别文字">
+                                <svg class="ocr_svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h15"/><path d="M4.5 11.2h9.5"/><path d="M4.5 16.4h5.5"/><path d="M12.6 15.9l2.5 2.5 4.6-4.9"/></svg>
+                                <span>全选</span>
+                            </button>
+                            <button type="button" class="ocr_doc_act" id="ocr_clear" title="清除当前内容">
+                                <svg class="ocr_svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.2h15"/><path d="M9.3 7.2V5.7A1.7 1.7 0 0 1 11 4h2a1.7 1.7 0 0 1 1.7 1.7v1.5"/><path d="M6.5 7.2v10.3A2.2 2.2 0 0 0 8.7 19.5h6.6a2.2 2.2 0 0 0 2.2-2.2V7.2"/><path d="M10.2 10.6v5.6"/><path d="M13.8 10.6v5.6"/></svg>
+                                <span>清除</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="ocr_doc_body">
+                        <div id="ocr_result" class="ocr_result"></div>
+                        <div id="ocr_txt_editor" class="ocr_txt_editor hide">
+                            <div id="ocr_txt_gutter" class="ocr_txt_gutter"><div id="ocr_txt_gutter_inner" class="ocr_txt_gutter_inner"></div></div>
+                            <textarea id="ocr_textbox" class="ocr_textbox" spellcheck="false"></textarea>
+                        </div>
+                        <div id="ocr_empty_state" class="ocr_empty_state">
+                            <div class="ocr_empty_title">框选文字，开始识别</div>
+                            <ol class="ocr_empty_steps">
+                                <li><b>1</b><span>在 Photoshop 里框选需要识别的文字</span></li>
+                                <li><b>2</b><span>点上方「开始识别」，结果会显示在这里</span></li>
+                                <li><b>3</b><span>点下方「生成图层」生成 PS 文字图层</span></li>
+                            </ol>
+                        </div>
+                    </div>
+                    <div class="ocr_doc_foot">
+                        <button type="button" class="ocr_generate_doc" id="ocr_generate_all" title="把文稿里的文字生成到 Photoshop 图层面板">
+                            <span class="ocr_gen_ico"><svg class="ocr_svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5H7.2A2.2 2.2 0 0 0 5 5.7v12.6A2.2 2.2 0 0 0 7.2 20.5h9.6a2.2 2.2 0 0 0 2.2-2.2V8.5z"/><path d="M13.5 3.5v5h5"/><path d="M12 11.5v5M9.5 14h5"/></svg></span>
+                            <span class="ocr_save_ico hide"><svg class="ocr_svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M7.5 10 12 14.5 16.5 10"/><path d="M4.5 17.5v1.3A1.7 1.7 0 0 0 6.2 20.5h11.6a1.7 1.7 0 0 0 1.7-1.7v-1.3"/></svg></span>
+                            <span>生成图层</span>
+                        </button>
+                        <button type="button" id="ocr_txt_toggle" class="ocr_txt_toggle" title="切换为 TXT 编辑器，统一编辑全部识别文字">
+                            <span class="ocr_txt_ico_doc"><svg class="ocr_svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="3.5" width="15" height="17" rx="2.6"/><path d="M8.2 8.6h7.6M8.2 12h7.6M8.2 15.4h4.8"/></svg></span>
+                            <span class="ocr_txt_ico_done hide"><svg class="ocr_svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+                            <span>TXT</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="ocr_txtwrap" class="hide"></div>
+            </div>
+
+            <!-- 右键菜单：定位选区 / 重新生成 / 拆分等 -->
+            <div id="ocr_ctx_menu" class="ocr_ctx_menu hide">
+                <button type="button" class="ocr_ctx_item" data-act="locate">定位选区</button>
+                <button type="button" class="ocr_ctx_item" data-act="font">识别字体</button>
+                <button type="button" class="ocr_ctx_item" data-act="regen">重新生成图层</button>
+                <button type="button" class="ocr_ctx_item" data-act="split">拆分为两段</button>
+                <button type="button" class="ocr_ctx_item" data-act="edit">编辑文字</button>
+                <button type="button" class="ocr_ctx_item" data-act="copy">复制文字</button>
+                <div class="ocr_ctx_sep"></div>
+                <button type="button" class="ocr_ctx_item danger" data-act="delete">删除</button>
+            </div>
+        </div>
+
+        <!-- LaMa 漫画修补：基于本地 anime-manga-big-lama 模型，基于整幅画面推理后直接贴回单一修复图层 -->
+        <div class="page6 tagpage">
+            <div class="repair_return search_buttom" title="返回"><i class="fa fa-chevron-circle-left"></i></div>
+
+            <div class="opbox repair_opbox">
+                <div class="repair_bar">
+                    <button type="button" class="rito-button repair_run" id="repair_run" title="用 Photoshop 当前选区修补，结果贴回为「修补选区」图层">
+                        <svg class="repair_svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19l8.5-8.5"/><path d="M11.8 8.2l4 4 2.4-2.4a1.7 1.7 0 0 0 0-2.4l-1.6-1.6a1.7 1.7 0 0 0-2.4 0z"/><path d="M16.4 4.2v2.4M15.2 5.4h2.4"/><path d="M19.2 10.8v2.4M18 12h2.4"/><path d="M8.4 5v2.2M7.3 6.1h2.2"/></svg>
+                        <span class="repair_run_label">开始修补</span>
+                    </button>
+                </div>
+                <div class="repair_params_box" id="repair_params_box">
+                    <button type="button" class="repair_params_head" id="repair_params_toggle" aria-expanded="false"
+                        title="修补参数：上下文范围 / 选区膨胀 / 边缘羽化 / 推理最大边 / 推理设备">
+                        <i class="fa fa-sliders rp_head_ico" aria-hidden="true"></i>
+                        <span class="rp_head_title">修补参数</span>
+                        <span class="rp_head_sum" id="repair_params_sum">默认</span>
+                        <i class="fa fa-angle-down rp_caret" aria-hidden="true"></i>
+                    </button>
+                    <div class="repair_params hide" id="repair_params">
+                        <div class="rp_row">
+                            <div class="rp_row_top"><span class="rp_lbl">上下文</span><span class="rp_val"><b id="repair_ctx_val">448</b> px</span></div>
+                            <input type="range" class="rp_range" id="repair_ctx" data-param="ctx" min="0" max="1024" step="16" value="448"
+                                title="模型参考选区周围多少像素的画面（越大越贴合周围纹理，也越慢）">
+                        </div>
+                        <div class="rp_row">
+                            <div class="rp_row_top"><span class="rp_lbl">膨胀</span><span class="rp_val"><b id="repair_dilate_val">2</b> px</span></div>
+                            <input type="range" class="rp_range" id="repair_dilate" data-param="dilate" min="0" max="8" step="1" value="2"
+                                title="把选区向外膨胀多少像素（去掉边缘残留的笔画 / 抗锯齿）">
+                        </div>
+                        <div class="rp_row">
+                            <div class="rp_row_top"><span class="rp_lbl">羽化</span><span class="rp_val"><b id="repair_feather_val">1</b> px</span></div>
+                            <input type="range" class="rp_range" id="repair_feather" data-param="feather" min="0" max="4" step="0.5" value="1"
+                                title="修补区域边缘羽化像素（0 为硬边）">
+                        </div>
+                        <div class="rp_row">
+                            <div class="rp_row_top"><span class="rp_lbl">最大边</span><span class="rp_val"><b id="repair_maxside_val">1536</b> px</span></div>
+                            <input type="range" class="rp_range" id="repair_maxside" data-param="maxSide" min="128" max="4096" step="64" value="1536"
+                                title="推理窗口最长边超过该值时等比缩小（越大越精细，也越慢）">
+                        </div>
+                        <div class="rp_presets">
+                            <button type="button" class="rp_chip" data-preset="default" title="上下文 448 / 膨胀 2 / 羽化 1 / 最大边 1536">默认</button>
+                            <button type="button" class="rp_chip" data-preset="fast" title="上下文 256 / 膨胀 2 / 羽化 1 / 最大边 1024：速度优先">快速</button>
+                            <button type="button" class="rp_chip" data-preset="fine" title="上下文 640 / 膨胀 3 / 羽化 1.5 / 最大边 2048：质量优先">精细</button>
+                            <button type="button" class="rp_reset" id="repair_params_reset" title="恢复默认参数">恢复默认</button>
+                        </div>
+                        <div class="rp_device">
+                            <span class="rp_lbl">推理设备</span>
+                            <div class="rp_seg" id="repair_device_seg" role="group" aria-label="推理设备">
+                                <button type="button" class="rp_seg_btn" data-device="auto" title="有可用 GPU 就用 GPU，否则用 CPU">自动</button>
+                                <button type="button" class="rp_seg_btn" data-device="cpu" title="始终使用 CPU 推理">CPU</button>
+                                <button type="button" class="rp_seg_btn" data-device="gpu" title="使用 NVIDIA GPU（CUDA）推理">GPU</button>
+                            </div>
+                        </div>
+                        <div class="rp_dev_note" id="repair_device_note">正在检测推理设备…</div>
+                    </div>
+                </div>
+                <div class="repair_card">
+                    <div class="repair_card_head">
+                        <span class="repair_card_title">
+                            <svg class="repair_card_ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.6l8.4 4.4-8.4 4.4-8.4-4.4L12 3.6z"/><path d="M3.6 12.4l8.4 4.4 8.4-4.4"/><path d="M3.6 16.4l8.4 4.4 8.4-4.4"/></svg>
+                            <span>修补图层</span>
+                        </span>
+                        <div class="repair_card_actions">
+                            <span class="repair_card_count" id="repair_layer_count"></span>
+                            <button type="button" class="repair_head_btn" id="repair_compare_btn" aria-pressed="false" title="隐藏修补图层查看原图（再次点击恢复）">
+                                <i class="fa fa-eye repair_head_ico" id="repair_compare_ico" aria-hidden="true"></i>
+                                <span id="repair_compare_text">对比原图</span>
+                            </button>
+                            <button type="button" class="repair_head_btn" id="repair_adopt_all_btn" title="全部采用：每个修补选区只保留当前版本（多版本时保留当前显示的版本），不改动图层结构">
+                                <i class="fa fa-check-circle repair_head_ico" aria-hidden="true"></i>
+                                <span>全部采用</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="repair_card_body">
+                        <div class="repair_layers" id="repair_layers"></div>
+                        <div class="repair_empty" id="repair_empty">
+                            <ol class="repair_empty_steps">
+                                <li><b>1</b><span>在 Photoshop 里框选文字或图案（支持不规则选区）</span></li>
+                                <li><b>2</b><span>点上方「开始修补」，结果进入「修补图层」文件夹</span></li>
+                                <li><b>3</b><span>点小眼睛显隐，Alt+点眼睛独显；单击框选对应选区</span></li>
+                            </ol>
+                        </div>
+                    </div>
+                    <div class="repair_status" id="repair_status">
+                        <span class="repair_status_dot"></span><span id="repair_status_text">准备就绪</span>
+                    </div>
+                </div>
+                <div class="repair_ctx_menu hide" id="repair_ctx_menu">
+                    <button type="button" class="repair_ctx_item" data-act="regen"><i class="fa fa-refresh"></i><span>重新修补</span></button>
+                    <button type="button" class="repair_ctx_item" data-act="adopt"><i class="fa fa-check"></i><span>采用</span></button>
+                </div>
+            </div>
+        </div>
+
+
+    </div>
+    </div>
+
+
+    <!-- 全局底部提示卡片：整个插件所有提示统一用这一个，同时只显示一条 -->
+    <div class="fc_noticebar hide" id="ft_noticebar">
+        <i class="fa fa-check-circle"></i>
+        <span class="fc_notice_text"></span>
+    </div>
+
+    <!-- 字体拖入导入覆盖层（仅主页面拖入文件时显示） -->
+    <div class="ft_drop_overlay" id="ft_font_drop_overlay" aria-hidden="true">
+        <div class="ft_drop_box">
+            <i class="fa fa-download"></i>
+            <div class="ft_drop_title">松开导入字体</div>
+            <div class="ft_drop_sub">支持 ttf / otf / ttc / otc；复制到 Fonts 字体库，原文件不受影响</div>
+        </div>
+    </div>
+
+    <script src="js/clipboard.min.js"></script>
+    <!-- 本地服务管理器：统一令牌 / 动态端口 / 运行时解析（main.js、repair.js、font-folder.js 共用） -->
+    <script src="js/local-service.js"></script>
+    <!-- 界面文字的简繁显示：要在 main.js 之前加载，main.js 初始化时会调用它 -->
+    <script src="js/i18n.js"></script>
+    <script src="js/font-folder.js"></script>
+    <script src="js/ui.js"></script>
+    <!-- 按功能拆分的页面模块（按需在对应页面初始化；共享全局函数，加载于 main.js 之前） -->
+    <script src="js/fontcheck-ui.js"></script>
+    <script src="js/ocr-ui.js"></script>
+    <script src="js/search-ui.js"></script>
+    <script src="js/settings-ui.js"></script>
+    <!-- 从 main.js 拆出的模块：拖拽（drag）与标签体系（tags），需在 main.js 之前加载 -->
+    <script src="js/drag.js"></script>
+    <script src="js/tags.js"></script>
+    <script src="js/main.js"></script>
+    <script src="js/repair.js"></script>
+    <script src="js/PS_theme.js"></script>
+    <!-- 开发热更新：监听扩展目录里的 .hotreload 标记，文件更新后自动重载面板（真机 CEP 生效，浏览器预览自动跳过） -->
+    <script src="js/hot-reload.js"></script>
+
+</body>
+
+</html>

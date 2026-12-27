@@ -1,0 +1,57 @@
+{
+  "architecture": "resnet50",
+  "num_fonts": 6150,
+  "input": {
+    "size": [
+      512,
+      512
+    ],
+    "resize": "stretch to size, aspect ratio not kept",
+    "channels": "RGB",
+    "scale": "0 to 1",
+    "normalize": null
+  },
+  "outputs": {
+    "fonts": {
+      "range": [
+        0,
+        6150
+      ],
+      "activation": "softmax",
+      "labels": "fonts.json"
+    },
+    "direction": {
+      "range": [
+        6150,
+        6152
+      ],
+      "activation": "softmax",
+      "labels": [
+        "ltr",
+        "ttb"
+      ]
+    },
+    "regression": {
+      "range": [
+        6152,
+        6162
+      ],
+      "activation": "sigmoid",
+      "labels": [
+        "text_color_r",
+        "text_color_g",
+        "text_color_b",
+        "text_size / crop_width",
+        "stroke_width / crop_width",
+        "stroke_color_r",
+        "stroke_color_g",
+        "stroke_color_b",
+        "line_spacing / crop_width",
+        "angle / 180 + 0.5"
+      ]
+    }
+  },
+  "upstream_code": "https://github.com/JeffersonQin/YuzuMarker.FontDetection/tree/0a94e165fe2b08d2800b723290eabd120b2d3d58",
+  "source_checkpoint": "https://huggingface.co/gyrojeff/YuzuMarker.FontDetection/blob/882b18b3a06fc568726685d74a0d669815e07953/name%3D4x-epoch%3D18-step%3D368676.ckpt",
+  "source_sha256": "4544568829be10a98653a2c965f82fb229d5e02146578ccb3402518d9c022b1a"
+}
