@@ -1,27 +1,29 @@
 # 漫嵌（ManQian）
 
-<table>
+<table align="center">
+<tr align="center">
+<td><a href="https://github.com/user-attachments/assets/730e546c-e3cf-4358-930f-eb8985bda9be">定位字体</a></td>
+<td>|</td>
+<td><a href="https://github.com/user-attachments/assets/78bc6d64-9034-40f2-9728-87ea967f2144">字体检测</a></td>
+<td>|</td>
+<td><a href="https://github.com/user-attachments/assets/f85522f8-28ab-40d8-a0c5-1506313c41e7">查看当前字体</a></td>
+<td>|</td>
+<td><a href="https://github.com/user-attachments/assets/365fbc89-fa5e-4dbe-bc1f-dfe9a4c2b630">隐藏筛选栏</a></td>
+<td>|</td>
+<td><a href="https://github.com/user-attachments/assets/997bec61-bc30-4e2c-b4f1-af4563ea5082">搜索字体</a></td>
+<td>|</td>
+<td><a href="https://github.com/user-attachments/assets/e1a1f748-f1a9-4b6e-a9eb-4fbcd59c41df">OCR 识别</a></td>
+<td>|</td>
+<td><a href="https://github.com/user-attachments/assets/3a31b674-b623-449e-a3d0-026c31279e4c">修补图像</a></td>
+<td>|</td>
+<td><a href="https://github.com/user-attachments/assets/87d94a1f-5024-41a3-857b-8a750d25eafc">设置功能</a></td>
+<td>|</td>
+<td><a href="https://github.com/user-attachments/assets/2293b8de-1829-4fdc-b10d-4f1e907c6953">下拉框功能</a></td>
+</tr>
 <tr>
-<td valign="top" width="220">
+<td colspan="17" align="center">
 
-**功能视频（点击播放）**
-
-- [查看当前字体](https://github.com/user-attachments/assets/f85522f8-28ab-40d8-a0c5-1506313c41e7)
-- [定位字体](https://github.com/user-attachments/assets/730e546c-e3cf-4358-930f-eb8985bda9be)
-- [设置功能](https://github.com/user-attachments/assets/87d94a1f-5024-41a3-857b-8a750d25eafc)
-- [搜索字体](https://github.com/user-attachments/assets/997bec61-bc30-4e2c-b4f1-af4563ea5082)
-- [下拉框功能](https://github.com/user-attachments/assets/2293b8de-1829-4fdc-b10d-4f1e907c6953)
-- [修补图像](https://github.com/user-attachments/assets/3a31b674-b623-449e-a3d0-026c31279e4c)
-- [隐藏筛选栏](https://github.com/user-attachments/assets/365fbc89-fa5e-4dbe-bc1f-dfe9a4c2b630)
-- [字体检测](https://github.com/user-attachments/assets/78bc6d64-9034-40f2-9728-87ea967f2144)
-- [OCR 识别](https://github.com/user-attachments/assets/e1a1f748-f1a9-4b6e-a9eb-4fbcd59c41df)
-
-</td>
-<td valign="top">
-
-<video src="https://github.com/user-attachments/assets/3a31b674-b623-449e-a3d0-026c31279e4c" controls muted loop width="560"></video>
-
-[▶ 播放大界面视频](https://github.com/user-attachments/assets/3a31b674-b623-449e-a3d0-026c31279e4c)
+<video src="https://github.com/user-attachments/assets/3a31b674-b623-449e-a3d0-026c31279e4c" controls muted loop width="720"></video>
 
 </td>
 </tr>
