@@ -1,0 +1,1165 @@
+.topnav hr {
+    border-color: rgba(77, 77, 77, 0.46);
+}
+
+.eop_buttom,
+.spead_buttom,
+.filter_buttom,
+.search_buttom {
+    color: rgba(0, 0, 0, 0.72);
+    text-shadow: 0 1px 1px rgb(77, 77, 77);
+}
+
+.chosebar .title {
+    color: rgb(131, 131, 131);
+}
+
+
+/* 普通字体行：冷色深灰卡片 + 高对比浅色文字 */
+.fontitem {
+    color: #f1f5f9;
+}
+
+.fontitem:not(.pick):not(.pickG) {
+    background-color: rgba(148, 163, 184, 0.14);
+}
+
+.group>.fontitem:hover:not(.pick):not(.pickG),
+.group label .fontitem:hover:not(.pick):not(.pickG),
+.fontitem:hover:not(.pick):not(.pickG) {
+    background-color: rgba(59, 157, 234, 0.12);
+    box-shadow: inset 3px 0 0 #3B9DEA;
+}
+
+
+body {
+    color: rgb(219, 219, 219);
+}
+
+.font_number {
+    color: rgb(32, 32, 32);
+    background-color: rgba(119, 116, 116, 0.97);
+}
+
+
+.srang {
+    color: rgba(160, 160, 160, 0.71);
+}
+
+
+.chosebar {
+    border-color: rgba(20, 20, 20, 0.36);
+}
+
+
+/* 选中字体后的底部悬浮操作栏：深色浮层 */
+.editmod {
+    background-color: #28282a;
+    background-image: -webkit-linear-gradient(top, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0));
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0));
+    border-color: rgba(255, 255, 255, 0.10);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+
+
+
+.opbar {
+    color: rgba(241, 241, 241, 0.65);
+}
+
+.lll div {
+    color: rgb(158, 156, 156);
+}
+
+
+a,
+a:visited {
+    color: rgb(209, 205, 205);
+}
+
+.rito-button:active,
+.rito-button:active,
+:checked+label .rito-button {
+    background-color: rgb(7, 88, 151);
+    color: rgba(250, 250, 250, 0.8);
+}
+
+:checked+label .chooser_all {
+    background-color: rgb(71, 87, 114);
+    border-color: rgb(58, 77, 87);
+}
+
+
+:checked+.group label .fontitem:not(.pick):not(.pickG) {
+    box-shadow: none;
+}
+
+
+.group>.fontitem:not(.pick):not(.pickG) {
+
+    background-color: rgba(148, 163, 184, 0.14);
+}
+
+/* 暗色主题：字体列表背景 */
+.fontlist_box {
+    background-color: rgba(0, 0, 0, 0.08);
+}
+
+/* 暗色主题：底部栏 */
+.foot {
+    box-shadow: 0 1px 0 rgba(200, 200, 200, 0.08) inset;
+}
+
+/* 暗色主题：搜索输入 */
+.search_inp,
+.preview_text,
+.cook_inp {
+    color: #ccc;
+}
+
+/* 暗色主题：设置页 */
+.lll div {
+    color: #aaa;
+}
+
+a,
+a:visited {
+    color: #bbb;
+}
+
+.setting_page_title {
+    color: #ccc;
+}
+
+
+
+/* 字体 / 字体组选中：比悬停更明显的柔和蓝 / 琥珀底（不透明，避免与浅色卡片底色叠加发白）+ 更粗竖条 + 细描边 */
+:checked+.group label .pickG,
+.pickG {
+    background-color: #6b5430;
+    color: #faf7f2;
+    box-shadow: inset 4px 0 0 #f2b33d, inset 0 0 0 1px rgba(245, 185, 80, 0.50);
+}
+
+.group>.pick,
+.pick {
+    background-color: #2c4a68;
+    color: #ffffff;
+    box-shadow: inset 4px 0 0 #4da9f2, inset 0 0 0 1px rgba(77, 169, 242, 0.55);
+}
+
+.info_box {
+    color: #cbd5e1;
+}
+
+.cantedit {
+    color: rgba(143, 143, 143, 0.76);
+}
+
+
+:checked+.rito-button.chooser,
+:checked+.rito-button.chooser_all {
+    color: #BBD0E4;
+    background-color: #154F7C;
+    text-shadow: 0 0 1px rgba(0, 0, 0, 0.46);
+    box-shadow: inset 0 1px 0px rgba(10, 42, 37, 0.28);
+    border-color: #286698;
+}
+
+.rito-button {
+    color: #ADACAC;
+    background-color: #494848;
+    box-shadow: inset 0 1px #494848;
+    border: 1px solid #616060;
+}
+
+
+.rito-button:hover {
+    color: #C7D8E2;
+    background-color: #545454;
+    box-shadow: inset 0 1px #545454;
+}
+
+.redbut {
+    background-color: rgb(100, 57, 60);
+    color: rgba(210, 168, 168, 0.98);
+    border-color: rgb(157, 90, 90);
+    text-shadow: none;
+    box-shadow: none;
+}
+
+
+.redbut {
+    background-color: rgb(100, 57, 60);
+    color: rgba(210, 168, 168, 0.98);
+    border-color: rgb(157, 90, 90);
+    text-shadow: none;
+    box-shadow: none;
+}
+
+.redbut:hover {
+    color: #FAA5A5;
+    background-color: #7B4246;
+    box-shadow: inset 0 1px #545454;
+}
+
+
+.cook_inp {
+    border-bottom-color: rgba(184, 182, 182, 0.4);
+    ;
+}
+
+
+
+.rito-button-bar .rito-button-bar-item {
+    font-size: 9pt;
+    border-left: 0px solid #131313;
+    border-radius: 0 0 0 0;
+    padding: 1px 8px;
+    background-color: #545454;
+    border-color: #2C2C2C;
+    box-shadow: inset 0 1px #575757;
+}
+
+
+
+
+
+.rito-button-bar .rito-button-bar-item:last-of-type {
+    border-right: 1px solid #282828;
+    color: #b4b3b3;
+}
+
+.rito-button-bar .rito-button-bar-item:first-of-type {
+    border-left: 1px solid #282828;
+}
+
+.rito-button-bar .rito-button-bar-item:hover {
+    background: #676767;
+    color: #ADACAC;
+}
+
+.rito-button-bar :checked+.rito-button-bar-item {
+    background: #3D3D3D;
+    box-shadow: inset 0 1px 0px rgba(0, 0, 0, 0.28);
+}
+
+.rito-button-bar :checked+.rito-button-bar-item:hover {
+    background: #464646;
+    box-shadow: inset 0 1px 0px rgba(0, 0, 0, 0.28);
+}
+
+
+.font_number {
+    color: rgb(32, 32, 32);
+    background-color: rgba(150, 149, 149, 0.97);
+}
+
+
+.eop_buttom,
+.spead_buttom,
+.filter_buttom,
+.search_buttom {
+    color: rgba(145, 145, 145, 0.72);
+    text-shadow: 0 1px 1px rgb(36, 36, 36);
+}
+
+
+.bar_switch span {
+    text-shadow: 0 1px 1px #2C2B2B;
+    color: #898686;
+}
+
+.foot {
+    box-shadow: 0 1px 0 rgba(34, 33, 33, 0.52) inset;
+}
+
+
+:checked+.rito-button.chooser_all {
+    background-color: #515A6C;
+    border-color: #626C71;
+}
+
+
+
+::-webkit-input-placeholder {
+    /* WebKit browsers */
+    color: rgba(108, 108, 108, 0.93);
+}
+
+.search_inp {
+    color: #a0a0a0;
+}
+
+
+.sizeranger .topcoat-range {
+    border: 1px solid #333434;
+}
+
+.setting_page_title {
+    color: #a1a1a1;
+}
+/* 顶部工具栏：五个图标统一配色与悬停效果 */
+.filter_buttom,
+.reset_buttom,
+.theme_toggle_buttom,
+.spead_buttom,
+.newgroup_buttom,
+.search_buttom {
+    color: rgba(205, 205, 205, 0.78);
+    text-shadow: 0 1px 1px rgb(79, 79, 79);
+}
+
+.filter_buttom:hover,
+.reset_buttom:hover,
+.theme_toggle_buttom:hover,
+.spead_buttom:hover,
+.newgroup_buttom:hover,
+.search_buttom:hover {
+    color: rgba(130, 195, 255, 0.98);
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+/* 顶部统一工具栏（暗色）：一条柔和半透明胶囊，图标 / 搜索框 / 右图标共用同一底色 */
+.page1>.topnav>.topnav_bar {
+    border-color: rgba(255, 255, 255, 0.09);
+    background-color: rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.page1>.topnav .topnav_group > div:hover {
+    background-color: rgba(130, 195, 255, 0.18);
+}
+
+.page1>.topnav .search_field {
+    border-color: rgba(255, 255, 255, 0.10);
+    background-color: rgba(0, 0, 0, 0.16);
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0), inset 0 0 0 1px rgba(255, 255, 255, 0);
+}
+
+.page1>.topnav .search_field:focus-within {
+    border-color: rgba(255, 255, 255, 0.22);
+    background-color: rgba(0, 0, 0, 0.22);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.page1>.topnav .search_field:focus-within .search_ico {
+    color: rgba(225, 232, 240, 0.88);
+}
+
+.page1>.topnav .search_ico {
+    color: rgba(190, 198, 206, 0.68);
+}
+
+/* 勾选中的标签始终使用「激活」配色 */
+.chosebar .chooser_input:checked+.rito-button.chooser,
+.chosebar .chooser_input:checked+.rito-button.chooser_all {
+    color: #EAF4FF;
+    background-color: #2A76B4;
+    border-color: #4E97CE;
+    text-shadow: none;
+    box-shadow: none;
+}
+
+.chosebar .chooser_input:checked+.rito-button.chooser:hover,
+.chosebar .chooser_input:checked+.rito-button.chooser_all:hover {
+    color: #FFFFFF;
+    background-color: #3384c4;
+    border-color: #5AA4D8;
+}
+
+/* 标签栏展开按钮（⋯）在深色下的配色 */
+.bar_switch {
+    color: rgba(185, 185, 185, 0.85);
+    text-shadow: none;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.bar_switch:hover {
+    color: #DCEEFF;
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.chosebar .chooser:hover,
+.chosebar .chooser_all:hover {
+    color: #DCEEFF;
+    background-color: rgba(90, 165, 225, 0.2);
+    border-color: rgba(120, 190, 245, 0.85);
+    text-shadow: none;
+}
+
+/* 该栏存在筛选时：勾选=蓝色高亮，未勾选=虚线淡出 */
+.chosebar.bar-filtering .chooser_input:checked+.rito-button.chooser {
+    color: #EAF4FF;
+    background-color: #2A76B4;
+    border-color: #4E97CE;
+    border-style: solid;
+    text-shadow: none;
+    box-shadow: none;
+}
+
+.chosebar.bar-filtering .chooser_input:not(:checked)+.rito-button.chooser,
+.chosebar.bar-filtering .chooser_input:not(:checked)+.rito-button.chooser_all {
+    color: rgba(206, 205, 205, 0.92);
+    background-color: transparent;
+    border-color: rgba(150, 150, 150, 0.5);
+    text-shadow: none;
+}
+
+.chosebar.bar-filtering .chooser_input:not(:checked)+.rito-button.chooser:hover,
+.chosebar.bar-filtering .chooser_input:not(:checked)+.rito-button.chooser_all:hover {
+    color: #EAF4FF;
+    border-color: rgba(120, 190, 245, 0.85);
+    background-color: rgba(90, 165, 225, 0.2);
+}
+/* 选中字体操作栏：深色配色 */
+.editmod .gname_select,
+.editmod .gname_edit {
+    background-color: #3d3d3d;
+    border-color: #5c5c5c;
+    color: #dcdcdc;
+}
+
+/* 已选数量提示：深色下纯文字计数（不可点击） */
+.editmod .pickbox {
+    color: rgba(226, 232, 240, 0.66);
+}
+
+.editmod .pickbox .picknumber {
+    color: #f1f5f9;
+}
+
+/* 操作栏按钮：深色配色 + 组操作琥珀 / 字体操作蓝色 / 解散红色强调 */
+.editmod .rito-button {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #e2e8f0;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.editmod .rito-button .fa {
+    color: #7cc0f5;
+}
+
+.editmod .rito-button:hover {
+    background-color: rgba(59, 157, 234, 0.16);
+    border-color: rgba(96, 165, 250, 0.36);
+    color: #f8fafc;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.pick_group_actions .act_group_rename .fa,
+.pick_group_actions .act_group_sort .fa {
+    color: #f2b33d;
+}
+
+.pick_group_actions .act_group_rename:hover,
+.pick_group_actions .act_group_sort:hover {
+    background-color: rgba(242, 179, 61, 0.18);
+    border-color: rgba(242, 179, 61, 0.45);
+    color: #fde68a;
+}
+
+.pick_group_actions .act_font_out .fa {
+    color: #7cc0f5;
+}
+
+.pick_group_actions .act_font_out:hover {
+    background-color: rgba(59, 157, 234, 0.16);
+    border-color: rgba(96, 165, 250, 0.40);
+    color: #f8fafc;
+}
+
+.pick_group_actions .act_group_dissolve {
+    color: #fca5a5;
+    background-color: rgba(248, 113, 113, 0.08);
+    border-color: rgba(248, 113, 113, 0.24);
+}
+
+.pick_group_actions .act_group_dissolve .fa {
+    color: #f87171;
+}
+
+.pick_group_actions .act_group_dissolve:hover {
+    background-color: rgba(248, 113, 113, 0.16);
+    border-color: rgba(248, 113, 113, 0.42);
+    color: #fecaca;
+}
+
+.pick_group_actions .act_group_dissolve.confirm,
+.pick_group_actions .act_group_dissolve.confirm:hover {
+    background-color: #dc2626;
+    border-color: #b91c1c;
+    color: #fff;
+}
+
+.pick_group_actions .act_group_dissolve.confirm .fa {
+    color: #fff;
+}
+
+.editmod .finf_ico {
+    color: #9a9a9a;
+}
+
+/* 设置页标签管理：深色配色 */
+.tagmanage .tm_row > span {
+    color: #b9b9b9;
+}
+
+.tagmanage .tm_group {
+    border-color: rgba(150, 155, 160, 0.34);
+    background-color: rgba(255, 255, 255, 0.05);
+}
+
+.tagmanage .tm_group.tm_hidden_bar {
+    border-color: rgba(196, 204, 212, 0.4);
+    background-color: rgba(210, 218, 226, 0.07);
+}
+
+.tagmanage .tm_group.tm_hidden_bar .tm_gname {
+    color: rgba(150, 150, 150, 0.95);
+    text-decoration: line-through;
+}
+
+.tagmanage .tm_group.tm_hidden_bar .tm_inp {
+    background-color: rgba(255, 255, 255, 0.02);
+}
+
+.tagmanage .tm_group.tm_hidden_bar .tm_chip {
+    background-color: transparent;
+}
+
+.tagmanage .tm_group.tm_hidden_bar .tm_chip.tm_hidden_tag {
+    background-color: transparent;
+}
+
+.tagmanage .tm_cat_rename {
+    background-color: #2f2f2f;
+    border-color: rgba(90, 160, 220, 0.8);
+    color: #dcdcdc;
+}
+
+.tagmanage .tm_newgroup {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(150, 160, 170, 0.55);
+    color: #cfcfcf;
+}
+
+.tagmanage .tm_newgroup:hover {
+    background-color: rgba(90, 160, 220, 0.18);
+    border-color: rgba(90, 160, 220, 0.8);
+    color: #dceeff;
+}
+
+.tagmanage .tm_inp {
+    background-color: #3d3d3d;
+    border-color: #5c5c5c;
+    color: #dcdcdc;
+}
+
+.tagmanage .tm_chip {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(150, 150, 150, 0.5);
+    color: #dcdcdc;
+}
+
+.tagmanage .tm_del {
+    color: rgba(200, 200, 200, 0.8);
+}
+
+.tagmanage .tm_del:hover {
+    color: #ff9b90;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.tagmanage .tm_empty {
+    color: rgba(180, 180, 180, 0.8);
+}
+.tagmanage .tm_hint {
+    color: rgba(180, 180, 180, 0.8);
+}
+
+.bar_hint {
+    color: rgba(180, 180, 180, 0.8);
+}
+
+/* 标签左右拖动排序：深色下保持蓝色指示线 */
+.chosebar .bottom_bar .chooser.drop-before::before,
+.chosebar .bottom_bar .chooser.drop-after::after {
+    background-color: #4FA9F0;
+}
+
+/* 标签拖动排序：深色下的插入指示线颜色 */
+.tag-drop-line {
+    background-color: #4FA9F0;
+}
+
+/* 空组提示行：深色主题 */
+.group>.group_empty {
+    border-color: rgba(150, 150, 150, 0.45);
+    background-color: rgba(255, 255, 255, 0.06);
+    color: rgba(190, 190, 190, 0.9);
+}
+
+/* 「解散」按钮：深色主题 */
+.act_dismiss_group {
+    color: #d8a49b !important;
+}
+
+.act_dismiss_group:hover {
+    color: #ff9b90 !important;
+    border-color: rgba(255, 155, 144, 0.55) !important;
+    background-color: rgba(255, 155, 144, 0.14) !important;
+}
+
+/* ========== 设置页：字体检测（深色） ========== */
+.fc_idle {
+    color: rgba(190, 190, 190, 0.9);
+    border-color: rgba(150, 150, 150, 0.45);
+    background-color: rgba(255, 255, 255, 0.05);
+}
+
+.fc_summary .fc_stat {
+    border-color: rgba(150, 150, 150, 0.4);
+    background-color: rgba(255, 255, 255, 0.07);
+}
+
+.fc_summary .fc_stat b {
+    color: #dcdcdc;
+}
+
+.fc_summary .fc_stat span {
+    color: rgba(180, 180, 180, 0.9);
+}
+
+.fc_summary .fc_stat.warn {
+    border-color: rgba(240, 125, 115, 0.42);
+    background-color: rgba(235, 110, 100, 0.12);
+}
+
+.fc_summary .fc_stat.warn b {
+    color: #ffb3a9;
+}
+
+.fc_summary .fc_stat.warn.fc_stat_click:hover {
+    border-color: rgba(255, 145, 135, 0.55);
+    background-color: rgba(235, 110, 100, 0.18);
+    box-shadow: inset 0 0 0 1px rgba(255, 145, 135, 0.14);
+}
+
+.fc_summary .fc_stat.warn.fc_stat_click:active {
+    background-color: rgba(235, 110, 100, 0.24);
+}
+
+.fc_chip {
+    border-color: rgba(79, 169, 240, 0.45);
+    background-color: rgba(79, 169, 240, 0.12);
+    color: #a9d3f6;
+}
+
+.fc_chip i {
+    background-color: rgba(79, 169, 240, 0.24);
+}
+
+/* ========== 暗色：每种字体一个固定颜色（miss / none 仍优先） ========== */
+.fc_chip.fc_c0,
+.fc_lf.fc_c0,
+.fc_size.fc_c0 {
+    color: #a9d3f6;
+    border-color: rgba(79, 169, 240, 0.45);
+    background-color: rgba(79, 169, 240, 0.12);
+}
+
+.fc_chip.fc_c0 i {
+    background-color: rgba(79, 169, 240, 0.24);
+}
+
+.fc_chip.fc_c1,
+.fc_lf.fc_c1,
+.fc_size.fc_c1 {
+    color: #9ddcb8;
+    border-color: rgba(80, 200, 140, 0.45);
+    background-color: rgba(80, 200, 140, 0.14);
+}
+
+.fc_chip.fc_c1 i {
+    background-color: rgba(80, 200, 140, 0.24);
+}
+
+.fc_chip.fc_c2,
+.fc_lf.fc_c2,
+.fc_size.fc_c2 {
+    color: #cbb6f0;
+    border-color: rgba(160, 130, 225, 0.45);
+    background-color: rgba(160, 130, 225, 0.16);
+}
+
+.fc_chip.fc_c2 i {
+    background-color: rgba(160, 130, 225, 0.26);
+}
+
+.fc_chip.fc_c3,
+.fc_lf.fc_c3,
+.fc_size.fc_c3 {
+    color: #f2adc8;
+    border-color: rgba(220, 120, 165, 0.45);
+    background-color: rgba(220, 120, 165, 0.16);
+}
+
+.fc_chip.fc_c3 i {
+    background-color: rgba(220, 120, 165, 0.26);
+}
+
+.fc_chip.fc_c4,
+.fc_lf.fc_c4,
+.fc_size.fc_c4 {
+    color: #9fdcdc;
+    border-color: rgba(80, 190, 195, 0.45);
+    background-color: rgba(80, 190, 195, 0.16);
+}
+
+.fc_chip.fc_c4 i {
+    background-color: rgba(80, 190, 195, 0.26);
+}
+
+.fc_chip.fc_c5,
+.fc_lf.fc_c5,
+.fc_size.fc_c5 {
+    color: #b6c9d4;
+    border-color: rgba(130, 160, 180, 0.42);
+    background-color: rgba(130, 160, 180, 0.16);
+}
+
+.fc_chip.fc_c5 i {
+    background-color: rgba(130, 160, 180, 0.26);
+}
+
+/* 已复制字体提示条里的字体名：与字体检测页该字体的暗色配色一致 */
+.fc_clipbar .fc_clip_name.fc_c0 { color: #a9d3f6; }
+.fc_clipbar .fc_clip_name.fc_c1 { color: #9ddcb8; }
+.fc_clipbar .fc_clip_name.fc_c2 { color: #cbb6f0; }
+.fc_clipbar .fc_clip_name.fc_c3 { color: #f2adc8; }
+.fc_clipbar .fc_clip_name.fc_c4 { color: #9fdcdc; }
+.fc_clipbar .fc_clip_name.fc_c5 { color: #b6c9d4; }
+.fc_clipbar .fc_clip_name.miss { color: #ffb0a8; }
+
+.fc_chip.miss {
+    border-color: rgba(255, 145, 135, 0.45);
+    background-color: rgba(255, 130, 120, 0.13);
+    color: #ffb0a8;
+}
+
+.fc_chip.miss i {
+    background-color: rgba(255, 130, 120, 0.24);
+}
+
+.fc_chip.none {
+    border-color: rgba(255, 155, 144, 0.45);
+    background-color: rgba(255, 155, 144, 0.14);
+    color: #ffb3a9;
+}
+
+.fc_chip.none i {
+    background-color: rgba(255, 155, 144, 0.22);
+}
+
+.fc_layers {
+    border-color: rgba(150, 150, 150, 0.35);
+    background-color: rgba(255, 255, 255, 0.05);
+}
+
+.fc_layer {
+    border-bottom-color: rgba(255, 255, 255, 0.09);
+}
+
+.fc_layer:hover {
+    background-color: rgba(79, 169, 240, 0.12);
+}
+
+.fc_layer:active {
+    background-color: rgba(79, 169, 240, 0.2);
+}
+
+.fc_lname {
+    color: #dcdcdc;
+}
+
+.fc_lf {
+    background-color: rgba(79, 169, 240, 0.16);
+    color: #a9d3f6;
+}
+
+.fc_lf.miss {
+    background-color: rgba(255, 130, 120, 0.16);
+    color: #ffb0a8;
+}
+
+.fc_size.miss {
+    background-color: rgba(255, 130, 120, 0.16);
+    color: #ffb0a8;
+}
+
+.fc_lf.none {
+    background-color: rgba(255, 155, 144, 0.16);
+    color: #ffb3a9;
+}
+
+.fc_group,
+.fc_size,
+.fc_hidden {
+    color: rgba(180, 180, 180, 0.9);
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.fc_hidden {
+    color: #f0c078;
+    background-color: rgba(240, 173, 78, 0.18);
+}
+
+.fontcheck .fc_run {
+    background-color: #2A76B4;
+    border-color: #245F92;
+    color: #EAF4FF;
+}
+
+.fontcheck .fc_run:hover {
+    background-color: #3B8FD4;
+    border-color: #245F92;
+}
+
+/* ========== 字体检测页（深色） ========== */
+.fc_act {
+    color: rgba(190, 190, 190, 0.9);
+}
+
+.fc_act:hover {
+    background-color: rgba(79, 169, 240, 0.2);
+    color: #a9d3f6;
+}
+
+.fc_act.fc_act_apply:hover {
+    background-color: rgba(110, 200, 150, 0.2);
+    color: #8fe0b0;
+}
+
+.fc_menu {
+    background-color: #3a3a3a;
+    border-color: rgba(150, 150, 150, 0.4);
+    color: #dcdcdc;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+
+.fc_menu_item:hover {
+    background-color: rgba(79, 169, 240, 0.22);
+    color: #cfe9ff;
+}
+
+.fc_menu_sep {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.fc_clipbar {
+    border-color: rgba(255, 255, 255, 0.14);
+    background-color: #3f4144;
+    color: #d4d4d4;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.fc_clipbar > .fa-clone {
+    color: #86b8e0;
+}
+
+.fc_clipbar .fc_clip_name {
+    color: #f0f0f0;
+}
+
+.fc_clipbar .fc_clip_clear:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.fc_noticebar {
+    border-color: rgba(255, 255, 255, 0.14);
+    background-color: #3f4144;
+    color: #d4d4d4;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.fc_noticebar > .fa {
+    color: #86b8e0;
+}
+
+.fc_noticebar.warn > .fa {
+    color: #e6b566;
+}
+
+.fc_noticebar.error > .fa {
+    color: #ff9c92;
+}
+
+/* ========== 暗色：字体组组头（暖色深色带 + 高对比浅色粗体，与冷灰字体行区分） ========== */
+.fontlist .group > label > .fontitem.groupItem,
+.fontlist_search .group > label > .fontitem.groupItem {
+    background-color: #3b362e;
+    background-image: none;
+    color: #faf7f2;
+}
+
+.fontlist .group > label > .fontitem.groupItem::before,
+.fontlist_search .group > label > .fontitem.groupItem::before {
+    color: rgba(235, 235, 235, 0.68);
+}
+/* ========== 暗色：组头去边框（左侧暖色短竖条 + 顶部微高光 + 底部分隔线）/ 标签改名输入框 ========== */
+.fontlist .group > label > .fontitem.groupItem:not(.pickG),
+.fontlist_search .group > label > .fontitem.groupItem:not(.pickG) {
+    box-shadow: inset 3px 0 0 rgba(242, 179, 61, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -1px 0 rgba(0, 0, 0, 0.32);
+}
+
+.fontlist .group > label > .fontitem.groupItem.pickG,
+.fontlist_search .group > label > .fontitem.groupItem.pickG {
+    background-color: #6b5430;
+    color: #faf7f2;
+    box-shadow: inset 4px 0 0 #f2b33d, inset 0 0 0 1px rgba(245, 185, 80, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -1px 0 rgba(0, 0, 0, 0.32);
+}
+
+.fontlist .group > label > .fontitem.groupItem:hover:not(.pick):not(.pickG),
+.fontlist_search .group > label > .fontitem.groupItem:hover:not(.pick):not(.pickG) {
+    box-shadow: inset 3px 0 0 #F2B33D, inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -1px 0 rgba(0, 0, 0, 0.32);
+}
+
+.tagmanage .tm_chip.renaming {
+    padding: 0;
+    border-color: transparent;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.tagmanage .tm_chip .tm_rename {
+    color: #eaeaea;
+    border-color: rgba(96, 173, 240, 0.75);
+    background-color: #2b2b2b;
+}
+/* ========== 暗色：字体信息里的收藏状态（已收藏 / 未收藏 不同颜色） ========== */
+.info_box .info_fav {
+    color: rgba(200, 200, 200, 0.85);
+}
+
+.info_box .info_fav.faved {
+    color: #e8bf84;
+    background-color: rgba(240, 173, 78, 0.16);
+}
+
+.info_box .info_fav.unfaved {
+    color: rgba(170, 185, 200, 0.85);
+}
+
+.info_box .info_fav.partial {
+    color: rgba(205, 190, 150, 0.9);
+}
+
+.info_box .info_val.is_empty {
+    color: rgba(160, 160, 160, 0.7);
+}
+/* ========== 暗色：字体信息只读字段 ========== */
+.info_box li > span:first-child {
+    color: rgba(203, 213, 225, 0.9);
+}
+
+.info_box .info_val {
+    border-bottom-color: rgba(200, 210, 220, 0.28);
+}
+
+.info_box .info_val:hover {
+    border-bottom-color: rgba(96, 173, 240, 0.85);
+    color: #9fd0f5;
+}
+/* ========== 暗色：右键菜单项二次确认 ========== */
+.fc_menu .fc_menu_item.confirming,
+.fc_menu .fc_menu_item.confirming:hover {
+    background-color: #a83e39;
+    color: #ffffff;
+}
+/* 标签大类过多时的顶部「更多」图标按钮：深色配色 */
+.barmore_buttom .bm_num {
+    background-color: #4ea6ee;
+    color: #10202c;
+    text-shadow: none;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+.barmore_buttom.on {
+    color: #dceeff;
+    background-color: rgba(90, 160, 220, 0.26);
+}
+
+.barmore_buttom.on:hover {
+    color: #ffffff;
+    background-color: rgba(90, 160, 220, 0.36);
+}
+
+/* 设置页：「更多」按钮配置行（深色） */
+.tagmore_cfg {
+    color: #b9b9b9;
+}
+
+.tagmore_cfg .tm_cfg_num {
+    background-color: #3d3d3d;
+    border-color: #5c5c5c;
+    color: #dcdcdc;
+}
+/* 名字重复时输入框标红（深色） */
+.tagmanage .tm_chip .tm_rename.dup,
+.tagmanage .tm_cat_rename.dup {
+    border-color: #e2645f;
+    background-color: rgba(217, 83, 79, 0.22);
+    color: #ffd9d6;
+}
+
+/* 被隐藏的小标签：深色下保持可读（不要压得太暗） */
+body .tagmanage .tm_chip.tm_hidden_tag {
+    border-style: dashed;
+    border-color: rgba(196, 204, 212, 0.5);
+    background-color: rgba(210, 218, 226, 0.12);
+    color: rgba(232, 238, 244, 0.72);
+    opacity: 1;
+}
+
+body .tagmanage .tm_chip.tm_hidden_tag:hover {
+    opacity: 1;
+    border-color: rgba(90, 160, 220, 0.75);
+}
+
+/* 设置页：区块标题右上角的小图标按钮（深色） */
+.tm_section_acts .tm_icon_btn {
+    color: #b6c2cc;
+    background-color: transparent;
+    background-image: none;
+    border-color: transparent;
+    box-shadow: none;
+}
+
+.tm_section_acts .tm_icon_btn:hover {
+    color: #dceeff;
+    background-color: rgba(90, 160, 220, 0.2);
+    border-color: transparent;
+}
+
+.tm_section_acts .tm_icon_btn_danger {
+    color: #ff8a84;
+}
+
+.tm_section_acts .tm_icon_btn_danger:hover {
+    color: #ffc9c6;
+    background-color: rgba(217, 83, 79, 0.26);
+}
+
+/* 设置页：「更多」按钮开关（深色） */
+.tagmore_cfg .tm_switch {
+    color: #b6c2cc;
+}
+
+.tagmore_cfg .tm_switch_track {
+    background-color: rgba(255, 255, 255, 0.2);
+}
+
+.tagmore_cfg .tm_switch:hover .tm_switch_track {
+    background-color: rgba(255, 255, 255, 0.3);
+}
+
+.tagmore_cfg .tm_switch.on .tm_switch_track {
+    background-color: #3b8fd0;
+}
+
+.tagmore_cfg .tm_switch.on .tm_switch_text {
+    color: #dceeff;
+}
+
+.tagmore_cfg .tm_switch_knob {
+    background-color: #f2f6fa;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+/* ?????????????????????? */
+.pick_hint {
+    background: transparent;
+    border: 0;
+    color: rgba(226, 232, 240, 0.86);
+}
+
+.pick_hint::before {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.pick_group_actions::before {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.pick_hint .fa {
+    color: #7cc0f5;
+}
+
+/* ========== 暗色：字体检测里被选中的图层行 ========== */
+.fc_layer.fc_sel {
+    background-color: rgba(79, 169, 240, 0.26);
+    box-shadow: inset 3px 0 0 #4FA9F0;
+}
+
+.fc_layer.fc_sel:hover {
+    background-color: rgba(79, 169, 240, 0.34);
+}
+
+.fc_layer.fc_sel .fc_lname {
+    color: #ffffff;
+}
+
+.fc_layer.fc_sel .fc_act {
+    opacity: 1;
+}
+
+/* ========== 暗色：语言大类的 4 个固定标签 ========== */
+.tagmanage .tm_chip.tm_builtin_lang {
+    border-color: rgba(79, 169, 240, 0.6);
+    background-color: rgba(79, 169, 240, 0.18);
+    color: #cfe8ff;
+}
+
+.tagmanage .tm_chip.tm_builtin_lang.tm_hidden_tag {
+    border-color: rgba(79, 169, 240, 0.6);
+    background-color: rgba(79, 169, 240, 0.18);
+    color: #cfe8ff;
+}
+
+/* 设置页：界面语言分段开关（深色） */
+.uilang_cfg {
+    border-color: rgba(180, 190, 200, 0.5);
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.uilang_cfg .ui_lang_opt {
+    color: #eef4fa;
+}
+
+.uilang_cfg .ui_lang_opt:hover {
+    color: #ffffff;
+    background-color: rgba(90, 160, 220, 0.22);
+}
+
+.uilang_cfg .ui_lang_opt.on {
+    color: #ffffff;
+    background-color: #3b8fd0;
+    border-color: #327cb6;
+}
+
+.uilang_cfg .ui_lang_opt.on:hover {
+    color: #ffffff;
+    background-color: #3b8fd0;
+}
+
+.ui_lang_hint {
+    color: #b8c0c8;
+}
+
+/* 字体组右侧数量徽章：保留美化后的样式（深色） */
+#test .font_number {
+    color: #c7ccd2;
+    background-color: rgba(255, 255, 255, 0.10);
+}

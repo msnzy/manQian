@@ -1,0 +1,12 @@
+{
+  "model_type": "big-lama-manga-inpainting",
+  "architecture": "FFCResNetGenerator",
+  "input_channels": 4,
+  "output_channels": 3,
+  "base_features": 64,
+  "downsampling_stages": 3,
+  "residual_blocks": 18,
+  "max_features": 1024,
+  "pad_multiple": 8,
+  "source_checkpoint": "https://github.com/Sanster/models/releases/download/AnimeMangaInpainting/anime-manga-big-lama.pt"
+}

@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>漫嵌 JS 逻辑测试</title>
+</head>
+<body>
+<pre id="out">PENDING</pre>
+<script src="../../Extension/js/font-folder.js"></script>
+<script>
+(function () {
+    var out = [];
+    var failures = 0;
+    function assert(cond, name, extra) {
+        if (cond) out.push("PASS " + name);
+        else { failures++; out.push("FAIL " + name + (extra ? (" | " + extra) : "")); }
+    }
+    function xhr(url) {
+        var x = new XMLHttpRequest();
+        x.open("GET", url, false);
+        x.send(null);
+        return (x.status === 200 || x.status === 0) ? x.responseText : "";
+    }
+    var PROGRAM = "../../Extension/";
+
+    // 1) 面板 JS 语法检查（运行代码统一位于 Extension 程序文件夹）
+    var files = ["js/local-service.js", "js/main.js", "js/repair.js", "js/ui.js", "js/font-folder.js",
+        "js/fontcheck-ui.js", "js/ocr-ui.js", "js/search-ui.js", "js/settings-ui.js",
+        "js/drag.js", "js/tags.js",
+        "js/hot-reload.js", "js/i18n.js", "js/PS_theme.js"];
+    for (var i = 0; i < files.length; i++) {
+        try {
+            var src = xhr(PROGRAM + files[i]);
+            if (!src) { assert(false, "syntax:" + files[i], "empty source"); continue; }
+            new Function(src);
+            assert(true, "syntax:" + files[i]);
+        } catch (e) {
+            assert(false, "syntax:" + files[i], e.message);
+        }
+    }
+
+    // 2) local-service.js 纯逻辑测试（注入伪 require 模拟 CEP Node 环境）
+    function evalLocalService(runtimeExists, envObj) {
+        var store = {};
+        var fakeFs = {
+            existsSync: function (p) {
+                if (p === "C:/ext/runtime/python/python.exe") return !!runtimeExists;
+                return Object.prototype.hasOwnProperty.call(store, p);
+            },
+            readFileSync: function (p) {
+                if (Object.prototype.hasOwnProperty.call(store, p)) return store[p];
+                throw new Error("ENOENT " + p);
+            },
+            writeFileSync: function (p, d) { store[p] = String(d); },
+            mkdirSync: function () { },
+            openSync: function () { throw new Error("unused"); },
+            closeSync: function () { }
+        };
+        function fakeRequire(name) {
+            if (name === "fs") return fakeFs;
+            if (name === "net") return {
+                createServer: function () {
+                    return {
+                        once: function () { },
+                        listen: function (p, h, cb) { if (cb) cb(); },
+                        address: function () { return { port: 45678 }; },
+                        close: function () { }
+                    };
+                }
+            };
+            if (name === "http" || name === "child_process") return {};
+            return null;
+        }
+        var fakeWindow = {};
+        var code = xhr(PROGRAM + "js/local-service.js");
+        var window = fakeWindow;
+        var process = { env: envObj || {}, platform: "win32" };
+        var require = fakeRequire;
+        eval(code + "\n//# sourceURL=local-service.js");
+        return { api: fakeWindow.FTLocalService, store: store };
+    }
+
+    try {
+        var env1 = evalLocalService(true, {});
+        assert(!!env1.api && typeof env1.api.getToken === "function", "local-service loaded");
+        var t1 = env1.api.getToken("C:/cfg");
+        var t2 = env1.api.getToken("C:/cfg");
+        assert(/^[a-f0-9]{48}$/.test(t1), "token format 48 hex", t1);
+        assert(t1 === t2, "token persisted/reused");
+        assert(env1.store["C:/cfg/.service-token"] === t1, "token file written");
+
+        var launch = env1.api.pythonLaunch("C:/ext");
+        assert(launch.exe === "C:/ext/runtime/python/python.exe", "bundled runtime candidate", launch.exe);
+        assert(launch.bundled === true, "bundled flag true");
+        assert(launch.env.PYTHONHOME === "C:/ext/runtime/python", "PYTHONHOME set");
+        assert(launch.env.HF_HUB_OFFLINE === "1" && launch.env.TRANSFORMERS_OFFLINE === "1", "offline env set");
+        assert(!Object.prototype.hasOwnProperty.call(launch.env, "PYTHONPATH"), "PYTHONPATH removed");
+
+        var env2 = evalLocalService(true, { FONTAGS_PYTHON: "D:/py/python.exe" });
+        var l2 = env2.api.pythonLaunch("C:/ext");
+        assert(l2.exe === "D:/py/python.exe" && l2.bundled === false, "FONTAGS_PYTHON override", l2.exe);
+
+        var env3 = evalLocalService(false, {});
+        var l3 = env3.api.pythonLaunch("C:/ext");
+        assert(l3.exe === "python" && l3.bundled === false, "fallback system python", l3.exe);
+
+        var missingErr = "";
+        env1.api.ensureService({
+            name: "unit-missing", script: "C:/missing_service.py", extensionRoot: "C:/ext",
+            configDir: "C:/cfg", stateKey: "unitPort"
+        }, function (err) { missingErr = (err && err.message) || ""; });
+        assert(missingErr.indexOf("找不到服务脚本") >= 0, "ensureService missing script reports error", missingErr);
+
+        var port = -1;
+        env1.api.pickFreePort(function (err, p) { if (!err) port = p; });
+        assert(port > 0, "pickFreePort returns port");
+    } catch (e) {
+        assert(false, "local-service tests exception", String(e && e.stack || e));
+    }
+
+    // 2.5) node_modules/pinyin 集成测试：用同步 XHR 的迷你 CommonJS 加载器加载真实 pinyin 包
+    function evalNodeModule(entryRelPath) {
+        var cache = {};
+        function dirname(p) {
+            var i = p.lastIndexOf("/");
+            return i >= 0 ? p.slice(0, i) : "";
+        }
+        function normalize(path) {
+            var parts = path.split("/");
+            var stack = [];
+            for (var i = 0; i < parts.length; i++) {
+                var seg = parts[i];
+                if (!seg || seg === ".") continue;
+                if (seg === "..") stack.pop();
+                else stack.push(seg);
+            }
+            return stack.join("/");
+        }
+        function fileExists(rel) {
+            var x = new XMLHttpRequest();
+            try {
+                x.open("GET", PROGRAM + rel, false);
+                x.send(null);
+                return (x.status === 200 || x.status === 0) && x.responseText.length > 0;
+            } catch (e) { return false; }
+        }
+        var srcCache = {};
+        function resolveFile(baseDir, id) {
+            if (id.indexOf("./") === 0 || id.indexOf("../") === 0) {
+                var p = normalize(baseDir + "/" + id);
+                var cands = /\.js$/.test(id) ? [p] : [p + ".js", p + "/index.js", p];
+                for (var i = 0; i < cands.length; i++) if (srcCache[cands[i]] !== undefined || fileExists(cands[i])) return cands[i];
+                return p + ".js";
+            }
+            // 非相对模块：从当前目录向上查找 node_modules/<id>
+            var dir = baseDir;
+            while (true) {
+                var root = (dir ? dir + "/" : "") + "node_modules/" + id;
+                var cands2 = [root + ".js", root + "/index.js", root];
+                for (var j = 0; j < cands2.length; j++) {
+                    if (srcCache[cands2[j]] !== undefined || fileExists(cands2[j])) return cands2[j];
+                }
+                if (!dir) break;
+                dir = dirname(dir);
+            }
+            throw new Error("module not found: " + id + " from " + baseDir);
+        }
+        function load(rel) {
+            if (Object.prototype.hasOwnProperty.call(cache, rel)) return cache[rel].exports;
+            var code = srcCache[rel];
+            if (code === undefined) {
+                code = xhr(PROGRAM + rel);
+                if (!code) throw new Error("module file empty: " + rel);
+                srcCache[rel] = code;
+            }
+            var module = { exports: {} };
+            cache[rel] = module;
+            var dir = dirname(rel);
+            var localRequire = function (id) { return load(resolveFile(dir, id)); };
+            try {
+                var fn = new Function("require", "module", "exports", "__filename", "__dirname", code + "\n//# sourceURL=" + rel);
+                fn(localRequire, module, module.exports, rel, dir);
+            } catch (eLoad) {
+                throw new Error("load " + rel + " failed: " + eLoad.message);
+            }
+            return module.exports;
+        }
+        return load(resolveFile("", "./" + normalize(entryRelPath)));
+    }
+    function pinyinInitialVariants(pinyinFn, text) {
+        // 与 search-ui.js 的 strToPinyinStr 相同的组合逻辑（多音字最多 8 种组合）
+        var py = pinyinFn(text, { style: pinyinFn.STYLE_FIRST_LETTER, heteronym: true });
+        var result = [""];
+        for (var i = 0; i < py.length; i++) {
+            var variants = py[i];
+            if (!variants || variants.length === 0) {
+                for (var a = 0; a < result.length; a++) result[a] += text.charAt(i);
+                continue;
+            }
+            if (variants.length === 1) {
+                for (var b = 0; b < result.length; b++) result[b] += variants[0];
+            } else {
+                var base = result.slice();
+                result = [];
+                for (var v = 0; v < variants.length && v < 8; v++) {
+                    for (var c = 0; c < base.length; c++) result.push(base[c] + variants[v]);
+                }
+            }
+        }
+        return result;
+    }
+    try {
+        var pinyinMod = evalNodeModule("node_modules/pinyin");
+        assert(typeof pinyinMod === "function" && pinyinMod.STYLE_FIRST_LETTER === 4, "pinyin module loaded from node_modules");
+        var v1 = pinyinInitialVariants(pinyinMod, "华康POP1體W9");
+        assert(/^hkpop1tw9$/i.test(v1[0] || ""), "pinyin initials for 华康POP1體W9", JSON.stringify(v1));
+        var v2 = pinyinInitialVariants(pinyinMod, "方正剪纸繁体");
+        assert(v2.indexOf("fzjzft") >= 0 && v2.indexOf("fzjzpt") >= 0, "pinyin heteronym variants for 方正剪纸繁体", JSON.stringify(v2));
+        var v3 = pinyinInitialVariants(pinyinMod, "FZJZFW--GB1-0");
+        assert(v3[0] === "FZJZFW--GB1-0", "pinyin keeps non-Han text", JSON.stringify(v3));
+    } catch (ePy) {
+        assert(false, "pinyin module test exception", String(ePy && ePy.stack || ePy));
+    }
+
+    // 2.6) 字体语言识别纯逻辑（外部 Fonts 目录不变，仍由 font-folder.js 解析）
+    try {
+        assert(window.FontFolder && typeof window.FontFolder.detectLang === "function", "font-folder detectLang exposed");
+        assert(window.FontFolder.detectLang("華康POP1體W5(P)", "華康POP1體W5(P)", "DFPOP1-W5-WINP-BF") === "繁体中文", "detect traditional Chinese");
+        assert(window.FontFolder.detectLang("方正剪纸繁体", "方正剪纸繁体", "FZJZFW--GB1-0") === "简体中文", "detect simplified Chinese");
+        assert(window.FontFolder.langFromCodePage(1 << 20) === "繁体中文", "codepage BIG5 -> 繁体中文");
+        assert(window.FontFolder.langFromCodePage(1 << 18) === "简体中文", "codepage GB -> 简体中文");
+        assert(window.FontFolder.langFromCodePage(1 << 17) === "日文", "codepage JIS -> 日文");
+        assert(typeof window.FontFolder.importFontFiles === "function" && typeof window.FontFolder.removeFontFiles === "function", "font import/remove APIs exposed");
+        assert(window.FontFolder.REMOVED_DIR_NAME === ".removed", "font removed dir name .removed");
+    } catch (eLang) {
+        assert(false, "font lang detection exception", String(eLang && eLang.stack || eLang));
+    }
+
+    // 3) 关键改动的静态断言（防回归）
+    var mainSrc = xhr(PROGRAM + "js/main.js") || "";
+    var dragSrc = xhr(PROGRAM + "js/drag.js") || "";
+    var tagsSrc = xhr(PROGRAM + "js/tags.js") || "";
+    var ocrSrc = xhr(PROGRAM + "js/ocr-ui.js") || "";
+    var fcSrc = xhr(PROGRAM + "js/fontcheck-ui.js") || "";
+    var searchSrc = xhr(PROGRAM + "js/search-ui.js") || "";
+    var settingsSrc = xhr(PROGRAM + "js/settings-ui.js") || "";
+    var uiSrc = xhr(PROGRAM + "js/ui.js") || "";
+    var indexSrc = xhr(PROGRAM + "index.html") || "";
+    var repairSrc = xhr(PROGRAM + "js/repair.js") || "";
+    var fontSrc = xhr(PROGRAM + "js/font-folder.js") || "";
+    var hotSrc = xhr(PROGRAM + "js/hot-reload.js") || "";
+    var lsSrc = xhr(PROGRAM + "js/local-service.js") || "";
+    var pinyinSrc = "";
+    try { pinyinSrc = xhr(PROGRAM + "js/pinyin-initials.js") || ""; } catch (ePiSrc) { pinyinSrc = ""; }
+    var pinyinPkg = (function () { try { return JSON.parse(xhr(PROGRAM + "node_modules/pinyin/package.json")); } catch (e) { return null; } })();
+
+    assert(!pinyinSrc, "js/pinyin-initials.js removed");
+    assert(pinyinSrc.indexOf("ftPinyinInitials") < 0, "no builtin pinyin table script");
+    assert(searchSrc.indexOf("node_modules/pinyin") >= 0 && searchSrc.indexOf("function ftLoadPinyinModule(") >= 0, "search-ui.js loads node_modules/pinyin by extension path");
+    assert(searchSrc.indexOf("ftPinyinInitials") < 0, "search-ui.js no longer uses builtin pinyin table");
+    assert(indexSrc.indexOf("pinyin-initials.js") < 0, "index.html no longer loads pinyin-initials.js");
+    assert(pinyinPkg && pinyinPkg.version === "2.11.2" && pinyinPkg.dependencies && pinyinPkg.dependencies["object-assign"], "node_modules/pinyin package present");
+    assert(mainSrc.indexOf("FONTAGS_FONTS_DIR") >= 0 && mainSrc.indexOf("parent + \"/Fonts\"") >= 0, "Fonts resolved as outer sibling");
+    assert(lsSrc.indexOf("ftProgramRoot") >= 0 && lsSrc.indexOf("\"/Extension/index.html\"") >= 0, "program root supports Extension subfolder wrapper");
+    assert(mainSrc.indexOf("ftProgramBaseDir") >= 0 && mainSrc.indexOf("ftEvalJsxFresh") >= 0, "main.js resolves JSX/program from Extension");
+    assert(fontSrc.indexOf("fontInstallToolInfo") >= 0 && fontSrc.indexOf('parentDir + "/Extension"') >= 0, "font install helper locates program root from sibling Fonts");
+    assert(mainSrc.indexOf("ftImportDroppedFontFiles") >= 0 && mainSrc.indexOf("drop.ftFontDrop") >= 0, "font drag-drop import wired");
+    assert(fontSrc.indexOf("importFontFiles") >= 0 && fontSrc.indexOf("removeFontFiles") >= 0 && fontSrc.indexOf("REMOVED_DIR_NAME") >= 0, "font-folder import/remove helpers exposed");
+    assert(mainSrc.indexOf("removePickedFontsFromLibrary") >= 0 && (mainSrc + uiSrc).indexOf("info_del_btn") >= 0 && mainSrc.indexOf(".act_font_remove") === -1, "font delete moved into info box (bottom bar remove button gone)");
+    assert(indexSrc.indexOf("ft_font_drop_overlay") >= 0 && indexSrc.indexOf("act_font_remove") === -1, "drop overlay kept, bottom remove button removed");
+    assert(hotSrc.indexOf("ftProgramRoot") >= 0, "hot-reload resolves Extension program folder");
+    assert(indexSrc.indexOf("font_lib_card") >= 0 && indexSrc.indexOf("font_lib_open_btn") >= 0 && indexSrc.indexOf("font_lib_uninstall_btn") >= 0, "settings font library card: open folder + uninstall buttons");
+    assert(indexSrc.indexOf("OCR 生成图层字体") >= 0 && indexSrc.indexOf("ocr_generate_font_panel") >= 0 && indexSrc.indexOf("文字图层默认字体") === -1, "OCR layer font UI redesigned");
+    assert(indexSrc.indexOf("ft_help_overlay") === -1 && indexSrc.indexOf("help_card") === -1, "help panel removed");
+    assert(indexSrc.indexOf("font_lib_path_row") === -1 && indexSrc.indexOf("fontlib_sub") >= 0 && indexSrc.indexOf("可以将字体拖入插件界面安装") >= 0, "font library path row removed, head drag hint");
+    assert(indexSrc.indexOf("ft_help_hint") === -1 && indexSrc.indexOf("操作提示") === -1, "settings help hint removed");
+    assert(mainSrc.indexOf("updateFontLibCardInfo") >= 0 && mainSrc.indexOf("ftOpenFontLibrarySettings") >= 0, "font library settings actions wired");
+    assert(settingsSrc.indexOf("renderOcrGenerateFontOptions") >= 0 && settingsSrc.indexOf("g_ocrFontPickerEntries") >= 0, "new OCR font picker renderer present");
+    assert(dragSrc.indexOf("bindTagDropZone") >= 0 && dragSrc.indexOf("dragReorderFontages") >= 0, "drag.js split loaded");
+    assert(tagsSrc.indexOf("tagGroupById") >= 0 && tagsSrc.indexOf("renderTagManage") >= 0, "tags.js split loaded");
+    assert(indexSrc.indexOf("js/drag.js") >= 0 && indexSrc.indexOf("js/tags.js") >= 0 && indexSrc.indexOf("js/tags.js") < indexSrc.indexOf("js/main.js"), "index.html loads drag/tags before main.js");
+    assert(mainSrc.indexOf("ftRenderLibEmptyTip") >= 0 && mainSrc.indexOf("lib-empty-tip") >= 0, "main list empty library guide present");
+    assert(fcSrc.indexOf("fc_lib_hint") >= 0 && fcSrc.indexOf("missingPanelCount") >= 0, "fontcheck Fonts library hint present");
+    assert(lsSrc.indexOf("PYTHONDONTWRITEBYTECODE") >= 0, "services avoid writing __pycache__ into extension");
+    assert(fcSrc.indexOf("不在字体库中") >= 0 && uiSrc.indexOf("不在字体库中") >= 0, "Fonts-only reminders in locate/fontcheck");
+    assert(ocrSrc.indexOf("FTLocalService.ensureService") >= 0, "ocr-ui.js uses FTLocalService.ensureService");
+    assert(ocrSrc.indexOf("X-MF-Token") >= 0, "ocr-ui.js sends X-MF-Token");
+    assert(ocrSrc.indexOf("?token=") >= 0, "report url includes token");
+    assert(ocrSrc.indexOf("FT_OCR_PORT = 0") >= 0, "no fixed OCR port default");
+    assert(ocrSrc.indexOf("startOcrLayerPoll") >= 0, "OCR layer polling starts on demand");
+    assert(fcSrc.indexOf("realFontCount") >= 0 && fcSrc.indexOf("startFontCheckDocPoll") >= 0, "fontcheck real font count & lazy doc poll");
+    assert(searchSrc.indexOf("font_search_summary") >= 0 && searchSrc.indexOf("ftSearchHighlightHtml") >= 0, "search summary & highlight");
+    assert(settingsSrc.indexOf("applyBarVisibility") >= 0, "settings-ui.js split loaded");
+    assert(uiSrc.indexOf("wasAtBottom") >= 0 && uiSrc.indexOf("pr.bottom > er.bottom") >= 0, "picking dock avoids covering last row");
+    assert(mainSrc.indexOf(".pickunit") >= 0 && mainSrc.indexOf("font-name-ui") >= 0, "group counter & font-name-ui setting in main.js");
+    assert(indexSrc.indexOf("js/ocr-ui.js") >= 0 && indexSrc.indexOf("js/fontcheck-ui.js") >= 0, "index.html loads split modules");
+    assert(indexSrc.indexOf("ui_theme_hint") >= 0 && indexSrc.indexOf("topnav_sep") >= 0, "theme hint & toolbar separators");
+    assert(repairSrc.indexOf("FTLocalService.ensureService") >= 0, "repair.js uses FTLocalService.ensureService");
+    assert(repairSrc.indexOf("FT_REPAIR_PORT = 0") >= 0, "no fixed repair port default");
+    assert(repairSrc.indexOf("!hasLayers") >= 0, "repair empty-state buttons disabled");
+    assert(fontSrc.indexOf("powershell.exe") === -1, "font-folder.js no longer invokes PowerShell");
+    assert(fontSrc.indexOf("font_install.py") >= 0, "font-folder.js uses tools/font_install.py");
+    assert(hotSrc.indexOf(".hotreload-dev") >= 0, "hot-reload gated by dev marker");
+
+    // 4) i18n 短语表优先：繁体输出用例（注入最小 stub 后直接调 ftUI.toTC）
+    try {
+        var i18nSrc = xhr(PROGRAM + "js/i18n.js") || "";
+        var fakeWin = { addEventListener: function () { } };
+        var fakeDoc = {};
+        var fakeJq = function () { return { on: function () { return this; } }; };
+        (function (window, document, $) {
+            eval(i18nSrc + "\n//# sourceURL=i18n.js");
+        })(fakeWin, fakeDoc, fakeJq);
+        var toTC = fakeWin.ftUI && fakeWin.ftUI.toTC;
+        var tcCases = [
+            ["设置", "設定"],
+            ["字体", "字型"],
+            ["字体库", "字型庫"],
+            ["文件夹", "資料夾"],
+            ["选区", "選取範圍"],
+            ["蒙版", "遮色片"],
+            ["描边", "筆畫"],
+            ["竖排", "直排"],
+            ["插件", "外掛"],
+            ["鼠标", "滑鼠"],
+            ["软件", "軟體"],
+            ["撤销", "復原"],
+            ["智能对象", "智慧型物件"],
+            ["恢复默认", "還原預設"],
+            ["字体检测", "字型偵測"],
+            ["Windows", "Windows"]
+        ];
+        for (var ti = 0; ti < tcCases.length; ti++) {
+            var got = toTC ? toTC(tcCases[ti][0]) : "(no ftUI)";
+            assert(got === tcCases[ti][1], "i18n toTC: " + tcCases[ti][0] + " -> " + tcCases[ti][1], "got " + got);
+        }
+        // 长词优先：「字体库」不能被「字体」拆开先匹配
+        assert(toTC && toTC("字体库里的字体") === "字型庫裡的字型", "i18n longest-phrase-first", toTC ? toTC("字体库里的字体") : "");
+    } catch (eI18n) {
+        assert(false, "i18n phrase test exception", String(eI18n && eI18n.stack || eI18n));
+    }
+
+    out.push("RESULT " + (failures === 0 ? "ALL_PASS" : ("FAILURES=" + failures)));
+    document.getElementById("out").textContent = out.join("\n");
+})();
+</script>
+</body>
+</html>

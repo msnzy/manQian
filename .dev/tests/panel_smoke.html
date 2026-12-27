@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>漫嵌 面板冒烟测试（无头浏览器）</title>
+</head>
+<body>
+<pre id="out">PENDING</pre>
+<iframe id="frame" src="../../Extension/index.html" style="width:360px;height:900px;border:0"></iframe>
+<script>
+/* 把真实面板 index.html 放进 iframe（preview-mock 模拟 CEP），等它初始化完成后检查：
+ * 1) 拆分出来的模块（drag.js / tags.js / settings-ui.js / i18n.js）都已加载并定义全局函数；
+ * 2) 主界面标签栏渲染、字体列表容器就绪；
+ * 3) 设置页可切换，帮助卡片与帮助/更新日志弹层能打开、切换、关闭（Esc）。
+ * 用无头浏览器 --dump-dom 读取 #out 的结果。
+ */
+(function () {
+    var out = [];
+    var failures = 0;
+    function assert(cond, name, extra) {
+        if (cond) out.push("PASS " + name);
+        else { failures++; out.push("FAIL " + name + (extra ? (" | " + extra) : "")); }
+    }
+    function finish() {
+        out.push("RESULT " + (failures === 0 ? "ALL_PASS" : ("FAILURES=" + failures)));
+        document.getElementById("out").textContent = out.join("\n");
+    }
+
+    var fr = document.getElementById("frame");
+    var started = Date.now();
+    var win = null, doc = null;
+
+    function poll() {
+        try {
+            win = fr.contentWindow;
+            doc = fr.contentDocument;
+        } catch (e) { win = null; }
+        if (!win || !doc || !doc.body) { return retry(); }
+        // 等面板初始化：main.js 末尾会创建 fontages 并渲染列表容器
+        if (typeof win.fontages === "undefined" || !doc.querySelector(".fontlist")) return retry();
+        run();
+    }
+    function retry() {
+        if (Date.now() - started > 6000) {
+            assert(false, "panel boot", "面板在 6s 内没有完成初始化");
+            finish();
+            return;
+        }
+        setTimeout(poll, 100);
+    }
+
+    function run() {
+        try {
+            // 1) 拆分模块的全局函数
+            assert(typeof win.dragReorderFontages === "function", "drag.js loaded (dragReorderFontages)");
+            assert(typeof win.bindTagDropZone === "function" && typeof win.bindDragWatch === "function", "drag.js bindings defined");
+            assert(typeof win.tagGroupById === "function" && typeof win.renderTagManage === "function", "tags.js loaded (tagGroupById / renderTagManage)");
+            assert(typeof win.renderOcrGenerateFontOptions === "function", "settings-ui.js loaded (OCR font picker)");
+            assert(typeof win.ftHelpOpen === "undefined", "help overlay API removed");
+            assert(win.ftUI && typeof win.ftUI.toTC === "function", "i18n.js loaded (ftUI.toTC)");
+            assert(typeof win.showAppPage === "function" && typeof win.ftEvalJsxFresh === "function", "main.js loaded");
+            // 2) 主界面渲染
+            assert(doc.querySelector("#bar_lang .chooser, #bar_lang .chooser_all") !== null, "tag bar rendered (tags.js)");
+            assert(doc.querySelector(".fontlist") !== null, "font list container present");
+
+            // 3) 设置页：顺序 / 字体库卡片 / 无帮助入口
+            var $ = win.jQuery || win.$;
+            $(".page1 #setting_buttom").trigger("click");
+            var isSettings = doc.body.className.indexOf("ft-page-settings") >= 0 || doc.querySelector(".page3").style.display !== "none";
+            assert(isSettings, "settings page opened");
+            assert(doc.querySelector("#ft_help_overlay") === null && doc.querySelector("#help_card") === null, "help card & overlay removed");
+            var heads = doc.querySelectorAll(".page3 .opbox > h2");
+            var titles = [];
+            for (var hi = 0; hi < heads.length; hi++) titles.push(String(heads[hi].textContent).trim());
+            assert(titles.join("|") === "字体库|OCR 生成图层字体|功能标签|列表名称字体|主题|界面语言|备份", "settings section order", titles.join("|"));
+            assert(doc.querySelector("#settings_io_card") !== null && doc.querySelector("#settings_export_btn") !== null && doc.querySelector("#settings_reset_btn") !== null, "settings backup card present");
+            assert(doc.querySelector("#font_lib_card") !== null && doc.querySelector("#font_lib_path_row") === null && doc.querySelector("#font_lib_path") === null, "font library card present (path row removed)");
+            assert(doc.querySelector("#font_lib_count") !== null && doc.querySelector("#font_lib_open_btn") !== null && doc.querySelector("#font_lib_uninstall_btn") !== null && doc.querySelector("#font_lib_install_btn") === null, "font library card hooks kept (open folder / uninstall)");
+            var libHint = String((doc.querySelector("#font_lib_card .fontlib_head") || {}).getAttribute("title") || "");
+            assert(libHint.indexOf("字体") >= 0 && libHint.indexOf("拖") >= 0, "font library head hint mentions dragging fonts in", libHint);
+            var titleHint = String((doc.querySelector("#font_lib_card .fontlib_title") || {}).getAttribute("title") || "");
+            assert(titleHint === libHint, "font library title carries the same drag-in hint");
+            var fhint = String((doc.querySelector(".ui_fontname_hint") || {}).textContent || "").trim();
+            assert(fhint.length > 0 && fhint.length <= 14, "fontname hint is concise", fhint);
+            var ohint = String((doc.querySelector(".ui_ocrfont_hint") || {}).textContent || "").trim();
+            assert(ohint.length > 0 && ohint.length <= 20, "ocrfont hint is concise", ohint);
+            // OCR 生成图层字体：副标题不显示 PostScript 名
+            var subTxt = String((doc.querySelector("#ocr_generate_font .ocrgf_sub") || {}).textContent || "");
+            assert(subTxt.indexOf("WinP") === -1 && subTxt.indexOf("PS") === -1, "ocr font sub has no postscript name", subTxt);
+            // OCR 生成图层字体面板：绝对定位浮层，展开不撑高设置页
+            var ocrPanel = doc.querySelector("#ocr_generate_font .ocrgf_panel");
+            assert(ocrPanel && win.getComputedStyle(ocrPanel).position === "absolute", "ocr generate-font panel is overlay (absolute)", ocrPanel ? win.getComputedStyle(ocrPanel).position : "none");
+            var page3 = doc.querySelector(".page3");
+            var hBefore = page3 ? page3.scrollHeight : 0;
+            $("#ocr_generate_font_btn").trigger("click");
+            assert(ocrPanel.className.indexOf("hide") === -1, "ocr generate-font panel opens");
+            var hAfter = page3 ? page3.scrollHeight : 0;
+            assert(hAfter <= hBefore + 2, "opening ocr generate-font panel does not grow page (no scrollbar)", hBefore + "->" + hAfter);
+            $("#ocr_generate_font_btn").trigger("click");
+
+            // 4) 修补页：参数面板（展开 / 滑块 / 预设 / 恢复默认 / 推理设备）
+            win.showAppPage("repair", true);
+            assert(doc.body.className.indexOf("ft-page-repair") >= 0, "repair page opened");
+            // 批量修补已删除
+            assert(doc.querySelector("#repair_batch_bar") === null && doc.querySelector("#repair_queue_add") === null && doc.querySelector("#repair_batch_run") === null, "repair batch bar removed");
+            // 左下角「准备就绪」指示灯为绿色
+            var stText = String((doc.querySelector("#repair_status_text") || {}).textContent || "");
+            assert(stText.indexOf("准备就绪") >= 0, "repair status shows ready", stText);
+            var stDot = doc.querySelector("#repair_status .repair_status_dot");
+            var dotColor = stDot ? win.getComputedStyle(stDot).backgroundColor : "";
+            var rgb = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(dotColor || "");
+            assert(rgb && Number(rgb[2]) > Number(rgb[1]) && Number(rgb[2]) > Number(rgb[3]), "repair ready dot is green", dotColor);
+            // 修补中 / 应用中：状态灯为橙色（先关掉过渡，否则会读到过渡起始色）
+            var stEl = doc.querySelector("#repair_status");
+            if (stDot) stDot.style.transition = "none";
+            stEl.className = "repair_status busy";
+            var busyColor = stDot ? win.getComputedStyle(stDot).backgroundColor : "";
+            var brgb = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(busyColor || "");
+            assert(brgb && Number(brgb[1]) > Number(brgb[2]) && Number(brgb[2]) > Number(brgb[3]), "repair busy dot is orange", busyColor);
+            if (stDot) stDot.style.transition = "";
+            stEl.className = "repair_status";
+            var pBox = doc.querySelector("#repair_params");
+            assert(pBox && pBox.className.indexOf("hide") >= 0, "repair params collapsed by default");
+            $("#repair_params_toggle").trigger("click");
+            assert(pBox.className.indexOf("hide") === -1, "repair params expands on click");
+            assert(doc.querySelectorAll(".page6 .rp_range").length === 4, "4 param sliders present");
+            $(".page6 .rp_chip[data-preset='fast']").trigger("click");
+            assert(String(doc.querySelector("#repair_ctx").value) === "256", "preset fast sets ctx=256", doc.querySelector("#repair_ctx").value);
+            assert(String(doc.querySelector("#repair_params_sum").textContent).indexOf("快速") >= 0, "preset name shown in summary");
+            $("#repair_params_reset").trigger("click");
+            assert(String(doc.querySelector("#repair_ctx").value) === "448", "reset restores ctx=448", doc.querySelector("#repair_ctx").value);
+            assert(String(doc.querySelector("#repair_params_sum").textContent).indexOf("默认") >= 0, "reset summary = 默认");
+            $(".page6 .rp_seg_btn[data-device='cpu']").trigger("click");
+            assert(doc.querySelector(".page6 .rp_seg_btn[data-device='cpu']").className.indexOf("on") >= 0, "device cpu selectable");
+            var rpNow = win.g_settings && win.g_settings.repairParams;
+            assert(rpNow && rpNow.device === "cpu" && rpNow.ctx === 448, "repair params persisted to settings", JSON.stringify(rpNow));
+            $(".page6 .rp_seg_btn[data-device='auto']").trigger("click");
+
+            // 5) OCR 页：识别历史入口已删除
+            win.showAppPage("ocr", true);
+            assert(doc.body.className.indexOf("ft-page-ocr") >= 0, "ocr page opened");
+            assert(doc.querySelector("#ocr_hist_btn") === null && doc.querySelector("#ocr_hist_panel") === null, "ocr history button & panel removed");
+            assert(typeof win.ocrHistListFiles === "undefined" && typeof win.ocrHistSaveNow === "undefined", "ocr history module removed");
+        } catch (e) {
+            assert(false, "panel smoke exception", String(e && e.stack || e));
+        }
+        finish();
+    }
+
+    fr.addEventListener("load", function () { setTimeout(poll, 50); });
+})();
+</script>
+</body>
+</html>

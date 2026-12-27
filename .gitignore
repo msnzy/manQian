@@ -1,0 +1,14 @@
+# 大体积运行时 / 模型权重由 Release 资源包提供
+Extension/runtime/
+Extension/repair/lama-manga.safetensors
+Extension/ocr/models/*/model.safetensors
+Extension/ocr/yuzumarker-fontdetection/model.safetensors
+
+# 本地运行数据
+data/
+
+# 开发热重载 / 日志
+.hotreload
+.hotreload-dev
+.hotreload*
+*.log

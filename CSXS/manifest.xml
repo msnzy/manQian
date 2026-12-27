@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<ExtensionManifest xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ExtensionBundleId="com.nullice.pschan.fotags" ExtensionBundleVersion="1.6" Version="7.0">
+    <ExtensionList>
+        <Extension Id="com.nullice.pschan.fotags" Version="1.6"/>
+    </ExtensionList>
+    <ExecutionEnvironment>
+        <HostList>
+            <!-- 仅声明实际支持的 Photoshop（Host 下界与 CEP 11 要求一致：PS 2022 / 23.0 起） -->
+            <Host Name="PHXS" Version="[23.0,99.9]"/>
+            <Host Name="PHSP" Version="[23.0,99.9]"/>
+        </HostList>
+        <LocaleList>
+            <Locale Code="All"/>
+        </LocaleList>
+        <RequiredRuntimeList>
+            <!-- 最低 CEP 11（Photoshop 2022/2023 起，Chromium 88）；新版本 CEP/Chromium 向下兼容，可直接加载 -->
+            <RequiredRuntime Name="CSXS" Version="11.0"/>
+        </RequiredRuntimeList>
+    </ExecutionEnvironment>
+    <DispatchInfoList>
+        <Extension Id="com.nullice.pschan.fotags">
+            <DispatchInfo>
+                <Resources>
+                    <MainPath>./Extension/index.html</MainPath>
+                    <ScriptPath>./Extension/jsx/jsx_main.jsx</ScriptPath>
+                    <CEFCommandLine>
+                        <Parameter>--enable-nodejs</Parameter>
+                        <Parameter>--mixed-context</Parameter>
+                    </CEFCommandLine>
+                </Resources>
+                <Lifecycle>
+                    <AutoVisible>true</AutoVisible>
+                </Lifecycle>
+                <UI>
+                    <Type>Panel</Type>
+                    <Menu>漫嵌</Menu>
+                    <Geometry>
+                        <Size>
+                            <Height>300</Height>
+                            <Width>300</Width>
+                        </Size>
+                        <MaxSize>
+                            <Height>9000</Height>
+                            <Width>9000</Width>
+                        </MaxSize>
+                        <MinSize>
+                            <Height>480</Height>
+                            <Width>290</Width>
+                        </MinSize>
+                    </Geometry>
+                    <Icons>
+                        <Icon Type="Normal">./Extension/icon/Light.png</Icon>
+                        <Icon Type="RollOver">./Extension/icon/Light.png</Icon>
+                        <Icon Type="DarkNormal">./Extension/icon/Dark.png</Icon>
+                        <Icon Type="DarkRollOver">./Extension/icon/Dark.png</Icon>
+                    </Icons>
+                </UI>
+            </DispatchInfo>
+        </Extension>
+    </DispatchInfoList>
+</ExtensionManifest>
