@@ -2,23 +2,23 @@
 
 <table align="center">
 <tr align="center">
-<td><a href="https://github.com/msnzy/manQian/blob/main/Github功能视频/定位字体功能.mp4">定位字体</a></td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=1">定位字体</a></td>
 <td>|</td>
-<td><a href="https://github.com/msnzy/manQian/blob/main/Github功能视频/字体检测功能.mp4">字体检测</a></td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=2">字体检测</a></td>
 <td>|</td>
-<td><a href="https://github.com/msnzy/manQian/blob/main/Github功能视频/查看当前字体功能.mp4">查看当前字体</a></td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=3">查看当前字体</a></td>
 <td>|</td>
-<td><a href="https://github.com/msnzy/manQian/blob/main/Github功能视频/隐藏筛选栏功能.mp4">隐藏筛选栏</a></td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=4">隐藏筛选栏</a></td>
 <td>|</td>
-<td><a href="https://github.com/msnzy/manQian/blob/main/Github功能视频/搜索字体功能.mp4">搜索字体</a></td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=5">搜索字体</a></td>
 <td>|</td>
-<td><a href="https://github.com/msnzy/manQian/blob/main/Github功能视频/ocr识别功能.mp4">OCR 识别</a></td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=6">OCR 识别</a></td>
 <td>|</td>
-<td><a href="https://github.com/msnzy/manQian/blob/main/Github功能视频/修补图像功能.mp4">修补图像</a></td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=7">修补图像</a></td>
 <td>|</td>
-<td><a href="https://github.com/msnzy/manQian/blob/main/Github功能视频/设置功能.mp4">设置功能</a></td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=8">设置功能</a></td>
 <td>|</td>
-<td><a href="https://github.com/msnzy/manQian/blob/main/Github功能视频/下拉框功能.mp4">下拉框功能</a></td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=9">下拉框功能</a></td>
 </tr>
 <tr>
 <td colspan="17" align="center">
