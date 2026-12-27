@@ -2,26 +2,26 @@
 
 <table>
 <tr>
-<td valign="top" width="210">
+<td valign="top" width="220">
 
-**功能视频**
+**功能视频（点击播放）**
 
-- [查看当前字体](Github功能视频/查看当前字体功能.mp4)
-- [定位字体](Github功能视频/定位字体功能.mp4)
-- [设置功能](Github功能视频/设置功能.mp4)
-- [搜索字体](Github功能视频/搜索字体功能.mp4)
-- [下拉框功能](Github功能视频/下拉框功能.mp4)
-- [修补图像](Github功能视频/修补图像功能.mp4)
-- [隐藏筛选栏](Github功能视频/隐藏筛选栏功能.mp4)
-- [字体检测](Github功能视频/字体检测功能.mp4)
-- [OCR 识别](Github功能视频/ocr识别功能.mp4)
+- [查看当前字体](https://github.com/user-attachments/assets/f85522f8-28ab-40d8-a0c5-1506313c41e7)
+- [定位字体](https://github.com/user-attachments/assets/730e546c-e3cf-4358-930f-eb8985bda9be)
+- [设置功能](https://github.com/user-attachments/assets/87d94a1f-5024-41a3-857b-8a750d25eafc)
+- [搜索字体](https://github.com/user-attachments/assets/997bec61-bc30-4e2c-b4f1-af4563ea5082)
+- [下拉框功能](https://github.com/user-attachments/assets/2293b8de-1829-4fdc-b10d-4f1e907c6953)
+- [修补图像](https://github.com/user-attachments/assets/3a31b674-b623-449e-a3d0-026c31279e4c)
+- [隐藏筛选栏](https://github.com/user-attachments/assets/365fbc89-fa5e-4dbe-bc1f-dfe9a4c2b630)
+- [字体检测](https://github.com/user-attachments/assets/78bc6d64-9034-40f2-9728-87ea967f2144)
+- [OCR 识别](https://github.com/user-attachments/assets/e1a1f748-f1a9-4b6e-a9eb-4fbcd59c41df)
 
 </td>
 <td valign="top">
 
-<video src="Github功能视频/修补图像功能.mp4" controls muted loop width="520"></video>
+<video src="https://github.com/user-attachments/assets/3a31b674-b623-449e-a3d0-026c31279e4c" controls muted loop width="560"></video>
 
-[▶ 播放大界面视频](Github功能视频/修补图像功能.mp4)
+[▶ 播放大界面视频](https://github.com/user-attachments/assets/3a31b674-b623-449e-a3d0-026c31279e4c)
 
 </td>
 </tr>
