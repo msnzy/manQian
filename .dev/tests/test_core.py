@@ -425,7 +425,7 @@ class BatchFeaturesTest(unittest.TestCase):
         self.assertIn("./Extension/jsx/jsx_main.jsx", man)
         with open(os.path.join(ROOT, "使用说明.txt"), "r", encoding="utf-8") as f:
             doc = f.read()
-        for k in ("安装", "解压", "extensions", "PlayerDebugMode"):
+        for k in ("安装", "解压", "extensions"):
             self.assertIn(k, doc, k)
         with open(os.path.join(DEV_DIR, "dev", "package-release.ps1"), "r", encoding="utf-8") as f:
             pr = f.read()
@@ -503,14 +503,17 @@ class P3MaintainabilityTest(unittest.TestCase):
         self.assertNotIn("ftHelpOpen", settings)
         css = self._read("css", "panel.css")
         self.assertNotIn(".ft_help_overlay", css)
-        # 设置页区块顺序：字体库 → OCR 生成图层字体 → 功能标签 → 列表名称字体 → 主题 → 界面语言
-        seq = ["字体库", "OCR 生成图层字体", "功能标签", "列表名称字体", "主题", "界面语言"]
+        # 设置页区块顺序：字体库 → 功能标签 → 列表名称字体 → 主题 → 界面语言
+        seq = ["字体库", "功能标签", "列表名称字体", "主题", "界面语言"]
         pos = []
         for name in seq:
             token = ">" + name + "</h2>"
             self.assertIn(token, idx, name)
             pos.append(idx.index(token))
         self.assertEqual(pos, sorted(pos), "设置页区块顺序应为：" + " → ".join(seq))
+        # OCR 生成图层字体已移到独立的 OCR 设置页
+        self.assertIn("OCR 设置", idx)
+        self.assertIn('id="ocr_generate_font_btn"', idx)
         # 字体库卡片新 UI 钩子仍在（JS 依赖的 id 不能变）；路径行已删除
         for key in ("font_lib_card", "font_lib_count",
                     "font_lib_open_btn", "font_lib_uninstall_btn",

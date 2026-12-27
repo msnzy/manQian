@@ -565,7 +565,9 @@ function ftFontFaceAlias(font) {
 }
 function ftFontWeightOf(font) {
     if (!font) return 400;
-    var txt = [font.style, font.name, font.family, font.postScriptName].join(" ").toLowerCase();
+    var numW = Number(font.weight) || 0;
+    if (numW > 0) return Math.max(1, Math.min(1000, Math.round(numW)));
+    var txt = [font.style, font.name, font.family].join(" ").toLowerCase();
     if (/(^|[^a-z])(extra|ultra)[\s\-_]?light([^a-z]|$)/.test(txt)) return 200;
     if (/(^|[^a-z])thin([^a-z]|$)/.test(txt)) return 100;
     if (/(^|[^a-z])(semi|demi)[\s\-_]?bold([^a-z]|$)/.test(txt)) return 600;
@@ -630,6 +632,10 @@ var g_settings = {
     previewText: "",
     // 标签筛选栏是否隐藏（持久化：重启面板后保持上次的显隐状态）
     tagsFilterHidden: false,
+    // 筛选栏拆分隐藏 / 字体组拆开显示（右键筛选栏按钮设置）
+    filterBarHideFunc: false,
+    filterBarHideFav: false,
+    flattenFontGroups: false,
     // 界面文字的简繁显示："auto" = 跟随宿主界面语言，"sc" = 简体，"tc" = 繁体（台湾用语）
     uiLang: "auto",
     // 字体列表名称是否改用界面字体显示（false = 保持字体本身效果；预览模式不受影响）
@@ -796,6 +802,9 @@ function loadSettings() {
         else if (s.viewMode === 2 || s.viewMode === 3) g_settings.viewMode = s.viewMode;
         // 预览文字不再保留上次内容：每次启动/切到预览视图都回到默认「预览文字」
         if (typeof s.tagsFilterHidden === "boolean") g_settings.tagsFilterHidden = s.tagsFilterHidden;
+        if (typeof s.filterBarHideFunc === "boolean") g_settings.filterBarHideFunc = s.filterBarHideFunc;
+        if (typeof s.filterBarHideFav === "boolean") g_settings.filterBarHideFav = s.filterBarHideFav;
+        if (typeof s.flattenFontGroups === "boolean") g_settings.flattenFontGroups = s.flattenFontGroups;
         if (s.uiLang === "auto" || s.uiLang === "sc" || s.uiLang === "tc") g_settings.uiLang = s.uiLang;
         // 列表名称字体：新默认「界面字体」；老设置文件里存的旧默认忽略一次，之后用户的选择照常保存
         if (s.fontNameUiDefaultV2 === true && typeof s.fontNameUiFont === "boolean") {
@@ -1423,6 +1432,8 @@ function rememberHostFonts(psList) {
 
 // 当前正在显示的是哪个页面（main / settings / fontcheck / ocr / repair）
 function currentAppPage() {
+    if ($(".page8").is(":visible")) return "ocrsettings";
+    if ($(".page7").is(":visible")) return "filtersettings";
     if ($(".page6").is(":visible")) return "repair";
     if ($(".page5").is(":visible")) return "ocr";
     if ($(".page4").is(":visible")) return "fontcheck";
@@ -1658,7 +1669,7 @@ function fontMetaForJson(f) {
     var rec = {
         file: f._file || "",
         name: f.name || "",
-        family: f.family || "",
+        family: f.displayName || f.family || "",
         postScriptName: f.postScriptName || "",
         style: f.style || "",
         firstname: f.firstname || "",
@@ -1850,11 +1861,18 @@ function applyScannedFonts(scanRes, addmod) {
         } catch (eCustomName) { customDisplayName = ""; }
         var savedFullName = (jm && jm.name) ? String(jm.name) : "";
         var savedDisplayFamily = (jm && jm.family) ? String(jm.family) : "";
+        var fileDisplayName = (rec && rec.displayName) ? String(rec.displayName) : "";
+        // 旧版 JSON 里保存的只是字族名（等于字体文件字族）时，改用字体文件内的本地化安装完整名称；
+        // 只有用户重命名过（与字族不同）的值才优先使用。
+        var savedCustomName = (savedDisplayFamily && savedDisplayFamily !== m.family) ? savedDisplayFamily : "";
+        var displayName = customDisplayName || savedCustomName || fileDisplayName || m.family;
         var font = {
             name: savedFullName || m.name,
-            family: customDisplayName || savedDisplayFamily || m.family,
+            family: m.family,
+            displayName: displayName,
             postScriptName: m.ps,
             style: m.style,
+            weight: (rec && Number(rec.weight)) || 0,
             firstname: src.firstname || (old && old.firstname) || "",
             tags_lang: langTags,
             tags_com: arrCopy(src.tags_com),
@@ -1977,10 +1995,10 @@ function applyFontViewModeToItems($items, $scope) {
         if (!el || !el.classList || el.classList.contains("groupItem")) continue;
         var spanName = el.querySelector("span.ft_lname") || el.querySelector("span");
         if (!spanName) continue;
-        var v = el.getAttribute("font_family") || "";
+        var v = el.getAttribute("font_display") || el.getAttribute("font_family") || "";
         if (spanName.textContent !== v) spanName.textContent = v;
     }
-    if (typeof disambiguateLabels === "function") disambiguateLabels($scope);
+    // 名称直接使用 font_display（字体文件安装名称），不再额外拼接字重后缀
 
     // 2) 预览标签：只写 .ft_lpreview；模式显隐交给 body.ft-view-preview
     var previewText = $(".preview_text").val();
@@ -2750,6 +2768,7 @@ function fontItemHtml(font) {
     var esc = ftEscHtml;
     var str1 = ' font_name="' + esc(font.name) + '" ';
     str1 += ' font_family="' + esc(font.family) + '" ';
+    str1 += ' font_display="' + esc(font.displayName || font.family || "") + '" ';
     str1 += ' font_postscriptname="' + esc(font.postScriptName) + '" ';
     str1 += ' font_style="' + esc(font.style) + '" ';
     str1 += ' id="fid' + font._id + '" ';
@@ -2765,9 +2784,9 @@ function fontItemHtml(font) {
     // 名称（字族）与预览文字各占一个 span：切换「名称 / 预览」只切 body.ft-view-preview 类，
     // 不需要逐行改写文字、不重建节点、不触发整页重绘；预览文字变化时只更新隐藏的 .ft_lpreview
     return '<div class="fontitem' + favItemClass + '"' + str1 + ">\n" +
-        '<span class="ft_lname">' + esc(font.family || font.name || "") + '<\/span>' +
+        '<span class="ft_lname">' + esc(font.displayName || font.family || font.name || "") + '<\/span>' +
         '<span class="ft_lpreview"><\/span>' +
-        ' <div class="opbar"><i class="fa fa-folder-open-o act_buttom act_apply" title="在资源管理器中定位字体"><\/i><i class="fa fa-info-circle act_buttom act_info" title="字体信息"><\/i><i class="fa ' + starIcon + ' act_buttom act_fav' + favClass + '" title="收藏字体"><\/i> <\/div>'
+        ' <div class="opbar"><i class="fa fa-folder-open-o act_buttom act_apply" title="定位字体"><\/i><i class="fa fa-info-circle act_buttom act_info" title="字体信息"><\/i><i class="fa ' + starIcon + ' act_buttom act_fav' + favClass + '" title="收藏字体"><\/i> <\/div>'
         + '<\/div>';
 }
 
@@ -2806,8 +2825,7 @@ function fontGroupHtml(gid, item) {
         + '<div class="fontitem groupItem" ' + attrs + ' style="font-family: ' + esc(o.group_style) + ' ;">'
         + '<span> ' + esc(o.font_group_name) + ' </span>'
         + '<span class="font_number">' + esc(o.font_number) + '</span>'
-        + '<div class="opbar"><i class="fa fa-clone act_buttom act_copy" title="复制字体组名称" data-clipboard-text="'
-        + esc(o.font_group_name) + '"></i><i class="fa fa-star-o act_buttom act_fav" title="收藏字体组"></i></div>'
+        + '<div class="opbar"><i class="fa fa-folder-open-o act_buttom act_group_locate" title="定位字体组"></i><i class="fa fa-info-circle act_buttom act_info" title="字体组信息"></i><i class="fa fa-star-o act_buttom act_fav" title="收藏字体组"></i></div>'
         + '</div></label>'
         + inner.join("")
         + '</div>';
@@ -3324,6 +3342,20 @@ function ftBindFontListDelegates() {
     });
 
 
+    $(document).on("click.ftgrouplocate", ".fontlist .act_group_locate, .fontlist_search .act_group_locate", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var $gi = $(this).closest(".fontitem.groupItem");
+        var gname = String($gi.attr("font_group_name") || "");
+        var dir = getFontsFolderPath();
+        if (!gname || !dir) return false;
+        var folder = String(dir).replace(/\\/g, "/").replace(/\/+$/, "") + "/" + gname;
+        var ok = false;
+        try { if (typeof openFolderWithDefaultManager === "function") ok = openFolderWithDefaultManager(folder, true); } catch (eOpen) { ok = false; }
+        if (!ok) showToast("未找到字体组文件夹：" + folder.replace(/\//g, "\\"), "warn");
+        return false;
+    });
+
     $(document).on("click.ftlistapply", ".fontlist .fontitem:not(.groupItem), .fontlist_search .fontitem:not(.groupItem)",
 
         function (e) {
@@ -3727,11 +3759,17 @@ function openFolderWithDefaultManager(path, selectFile) {
         var child;
         if (platform === "win32") {
             var isFile = false;
+            var isDir = false;
             try {
-                if (fs && fs.existsSync(target)) isFile = fs.statSync(target).isFile();
+                if (fs && fs.existsSync(target)) {
+                    var stSel = fs.statSync(target);
+                    isFile = stSel.isFile();
+                    isDir = stSel.isDirectory();
+                }
             } catch (eStat) {
                 if (selectFile) isFile = true;
             }
+            var selectItem = !!(selectFile && (isFile || isDir));
 
             var handler = null;
             try { handler = getDefaultFolderHandler(cp, env); } catch (eH) { handler = null; }
@@ -3742,7 +3780,7 @@ function openFolderWithDefaultManager(path, selectFile) {
                     if (verbatim) opts.windowsVerbatimArguments = true;
                     return cp.spawn(handler.exe, argsArr, opts);
                 };
-                if (selectFile && isFile) {
+                if (selectItem) {
                     var isPulse = (handler.base === "pulse.exe") ||
                         (/--shell-open/i.test(handler.args) && /pulse/i.test(handler.exe));
                     if (isPulse) {
@@ -3771,12 +3809,12 @@ function openFolderWithDefaultManager(path, selectFile) {
                     child.on("error", function (eMgr) {
                         console.log("[漫嵌] 默认文件管理器启动失败，回退到系统资源管理器：" + eMgr);
                         try {
-                            var fb = (isSel && isFile) ? spawnExplorerSelect(tgt) : openDirDefault(isSel ? parentDir(tgt) : tgt);
+                            var fb = (isSel && (isFile || isDir)) ? spawnExplorerSelect(tgt) : openDirDefault(isSel ? parentDir(tgt) : tgt);
                             if (fb && typeof fb.unref === "function") fb.unref();
                         } catch (eFb2) { }
                     });
                 })(selectFile, target);
-            } else if (selectFile && isFile) {
+            } else if (selectItem) {
                 child = spawnExplorerSelect(target);
             } else {
                 child = openDirDefault(isFile ? parentDir(target) : target);
@@ -4765,8 +4803,8 @@ function syncPickModeUI() {
             var $sortBtn = $groupActs.find(".act_group_sort");
             $sortBtn.find("i").attr("class", "fa " + (gdesc ? "fa-sort-amount-desc" : "fa-sort-amount-asc"));
             $sortBtn.attr("title", gdesc
-                ? "按 postScriptName 倒序排序（大→小），再点一次切换为正序"
-                : "按 postScriptName 正序排序（小→大），再点一次切换为倒序");
+                ? "按字重倒序排序（粗→细），再点一次切换为正序"
+                : "按字重正序排序（细→粗），再点一次切换为倒序");
         }
     }
     if ($hint.length) $hint.toggleClass("hide", showActions);
@@ -6121,13 +6159,13 @@ function scheduleMainPageMeasure() {
 }
 
 function showAppPage(which, force) {
-    if (which !== "settings" && which !== "fontcheck" && which !== "ocr" && which !== "repair") which = "main";
+    if (which !== "settings" && which !== "fontcheck" && which !== "ocr" && which !== "repair" && which !== "filtersettings" && which !== "ocrsettings") which = "main";
     var now = Date.now();
     if (!force && which !== g_pageSwitchTo && now - g_pageSwitchAt < 280) return;
 
     var cur = currentAppPage();
     // 标记当前页面，供底部提示卡片避让对应页面的固定按钮栏（见 panel.css）
-    $("body").removeClass("ft-page-main ft-page-settings ft-page-fontcheck ft-page-ocr ft-page-repair").addClass("ft-page-" + which);
+    $("body").removeClass("ft-page-main ft-page-settings ft-page-fontcheck ft-page-ocr ft-page-repair ft-page-filtersettings ft-page-ocrsettings").addClass("ft-page-" + which);
     if (cur !== which) {
         g_pageSwitchAt = now;
         g_pageSwitchTo = which;
@@ -6137,15 +6175,25 @@ function showAppPage(which, force) {
         ftHideNoticeNow();
         // 离开字体检测页时：还原独显 + 清掉 Photoshop 里选中的文字图层
         if (which !== "fontcheck" && typeof fcRestoreLayers === "function") fcRestoreLayers();
-        $(".page1, .page2, .page3, .page4, .page5, .page6").hide();
+        $(".page1, .page2, .page3, .page4, .page5, .page6, .page7, .page8").hide();
         if (which === "settings") $(".page3").show();
         else if (which === "fontcheck") $(".page4").show();
         else if (which === "ocr") $(".page5").show();
         else if (which === "repair") $(".page6").show();
+        else if (which === "filtersettings") $(".page7").show();
+        else if (which === "ocrsettings") $(".page8").show();
         else $(".page1").show();
     } else {
         g_pageSwitchAt = now;
         g_pageSwitchTo = which;
+    }
+
+    if (which === "filtersettings") {
+        if (typeof applyFilterDisplayOptions === "function") applyFilterDisplayOptions();
+    }
+    if (which === "ocrsettings") {
+        if (typeof fillOcrGenerateFontPicker === "function") fillOcrGenerateFontPicker();
+        if (typeof ocrGenerateFontMenuOpen === "function") ocrGenerateFontMenuOpen(false);
     }
 
     // 进入设置页时刷新标签管理（内部有签名缓存，内容没变不会重建 DOM）并同步「更多」/字体库/OCR 生成图层字体设置项
@@ -6199,8 +6247,8 @@ $(document).on("click", ".act_group_sort", function () {
     var $btn = $(this);
     $btn.find("i").attr("class", "fa " + (desc ? "fa-sort-amount-desc" : "fa-sort-amount-asc"));
     $btn.attr("title", desc
-        ? "按 postScriptName 倒序排序（大→小），再点一次切换为正序"
-        : "按 postScriptName 正序排序（小→大），再点一次切换为倒序");
+        ? "按字重倒序排序（粗→细），再点一次切换为正序"
+        : "按字重正序排序（细→粗），再点一次切换为倒序");
 });
 
 var g_groupDissolveTimer = null;
@@ -6274,6 +6322,83 @@ function ftRunFontInstallTool(args, cb) {
 
 // 从插件字体库删除选中字体：直接把 Fonts 下的字体文件移到 Windows 回收站（可从回收站还原），
 // 不卸载 Windows 已安装字体；删除后重新扫描刷新列表与 JSON。
+// 删除整个字体组：把字体组文件夹作为一个整体送入回收站
+function removeFontGroupFromLibrary(groupName) {
+    groupName = String(groupName || "");
+    if (!groupName) return 0;
+    var folder = getFontsFolderPath();
+    if (!folder) { showToast("未找到 Fonts 字体文件夹", "error"); return 0; }
+    var dir = String(folder).replace(/\\/g, "/").replace(/\/+$/, "");
+    var groupPath = dir + "/" + groupName;
+    var exists = false;
+    try { exists = require("fs").existsSync(groupPath); } catch (eEx) { exists = false; }
+    if (!exists) {
+        var ids = [];
+        for (var i = 0; i < fontages.list.length; i++) {
+            var it = fontages.list[i];
+            if (it && it._type === "group" && it.groupName === groupName) {
+                var gf = it.fonts || [];
+                for (var j = 0; j < gf.length; j++) if (gf[j] && gf[j]._id !== undefined) ids.push(String(gf[j]._id));
+                break;
+            }
+        }
+        if (ids.length) return removePickedFontsFromLibrary(ids);
+        showToast("找不到字体组文件夹", "warn");
+        return 0;
+    }
+    ftRunFontInstallTool(["--recycle", groupPath], function (err, obj) {
+        if (err) { showToast("删除字体组失败：" + err, "error"); return; }
+        var recycled = (obj && obj.recycled && obj.recycled.length) || 0;
+        if (!recycled) {
+            var fe = obj && obj.failed && obj.failed[0] && (obj.failed[0].error || obj.failed[0].file);
+            showToast("删除字体组失败" + (fe ? ("：" + fe) : ""), "error");
+            return;
+        }
+        try { if (typeof window.ftClearAllPicks === "function") window.ftClearAllPicks(); } catch (eClr) { }
+        $(".pick").removeClass("pick");
+        $(".pickG").removeClass("pickG");
+        refPickfont();
+        refurFontags(false, false, function () {
+            refreshFontsFolderBaseline();
+            showToast("已删除字体组「" + groupName + "」，可在回收站还原");
+        }, false, false);
+    });
+    return 1;
+}
+
+// 删除字体后：如果某个字体组文件夹里已经没有字体文件，就把空文件夹一起删除
+function ftPruneEmptyFontGroupDirs(dir) {
+    try {
+        var fs = require("fs");
+        if (!fs || !dir) return;
+        var names = fs.readdirSync(dir) || [];
+        for (var i = 0; i < names.length; i++) {
+            var nm = names[i];
+            if (!nm || nm.charAt(0) === ".") continue;
+            var p = dir + "/" + nm;
+            var st = null;
+            try { st = fs.statSync(p); } catch (eSt) { continue; }
+            if (!st || !st.isDirectory()) continue;
+            var sub = [];
+            try { sub = fs.readdirSync(p) || []; } catch (eSub) { continue; }
+            var hasFont = false;
+            for (var j = 0; j < sub.length; j++) {
+                if (/\.(ttf|otf|ttc|otc)$/i.test(sub[j])) { hasFont = true; break; }
+            }
+            if (hasFont) continue;
+            // 旧版残留的组 JSON 也一并清掉，再删空文件夹
+            for (var k = 0; k < sub.length; k++) {
+                if (/\.json$/i.test(sub[k])) {
+                    try { fs.unlinkSync(p + "/" + sub[k]); } catch (eDelJson) { }
+                }
+            }
+            try {
+                if (fs.readdirSync(p).length === 0) fs.rmdirSync(p);
+            } catch (eRmdir) { }
+        }
+    } catch (e) { }
+}
+
 function removePickedFontsFromLibrary(ids) {
     if (!ids || !ids.length) return 0;
     var folder = getFontsFolderPath();
@@ -6310,6 +6435,8 @@ function removePickedFontsFromLibrary(ids) {
             showToast("删除字体失败" + (fe ? ("：" + fe) : ""), "error");
             return;
         }
+        // 清理空字体组文件夹（字体全部删完时连同文件夹一起删除）
+        try { ftPruneEmptyFontGroupDirs(dir); } catch (ePrune) { }
         // 清理选中并重新扫描；扫描结束后同步 Fonts.json / 组名.json
         try {
             if (typeof window.ftClearAllPicks === "function") window.ftClearAllPicks();
@@ -6446,6 +6573,10 @@ function startGroupRename($header, gname) {
     }
 
     var $inp = $('<input type="text" class="gn_rename" />').val(gname);
+    // 先记录原始组头高度，再插入输入框 / 隐藏组名
+    var origHeaderHeight = 0;
+    var origHeightStyle = $header2[0].style.height || "";
+    try { origHeaderHeight = $header2[0].getBoundingClientRect().height; } catch (eH0) { origHeaderHeight = 0; }
     // 插到组名 span 的位置，原组名先隐藏，避免盖字 / 出现第二行
     $inp.insertBefore($span.length ? $span : $header2.children(".font_number").first());
     var spanDisplay = "";
@@ -6453,6 +6584,8 @@ function startGroupRename($header, gname) {
         spanDisplay = $span[0].style.display || "";
         $span[0].style.display = "none";
     }
+    // 锁定组头原来的高度，编辑输入框出现 / 消失时高度不跳动
+    if (origHeaderHeight > 0) $header2[0].style.height = origHeaderHeight + "px";
 
     function fitWidth() {
         var text = String($inp.val() === undefined || $inp.val() === null ? "" : $inp.val());
@@ -6468,6 +6601,9 @@ function startGroupRename($header, gname) {
     fitWidth();
 
     var done = false;
+    function restoreHeaderHeight() {
+        try { $header2[0].style.height = origHeightStyle; } catch (eRH) { }
+    }
     function finish(commit) {
         if (done) return;
         if ($span.length) $span[0].style.display = spanDisplay;
@@ -6475,6 +6611,7 @@ function startGroupRename($header, gname) {
         if (!commit || !val || val === gname) {
             done = true;
             $inp.remove();
+            restoreHeaderHeight();
             return;
         }
         val = normalizeGroupName(val);
@@ -6487,6 +6624,7 @@ function startGroupRename($header, gname) {
         }
         done = true;
         $inp.remove();
+        restoreHeaderHeight();
         renameFontGroup(gname, val);
     }
 
@@ -6596,23 +6734,25 @@ function refreshGroupHeaderFontStyle($header, grp) {
 // 记录每个字体组上一次排序方向（true = 倒序 / 大→小）
 var g_groupSortDesc = {};
 
-// 计算某个字体组按 postScriptName 自然排序后的顺序；已有序时返回 null
-// desc=true 时按倒序（大→小）排
+// 计算某个字体组按字重排序后的顺序（不再依赖 PostScript 名）；已有序时返回 null
+// desc=true 时按倒序（粗→细）排
 function sortedGroupFontsByPS(grp, comparePS, desc) {
     var fonts = grp && grp.fonts ? grp.fonts : [];
     var rows = [];
     var i;
     for (i = 0; i < fonts.length; i++) rows.push({ f: fonts[i], idx: i });
     rows.sort(function (a, b) {
-        var c = comparePS(a.f && a.f.postScriptName, b.f && b.f.postScriptName);
-        if (c) return desc ? -c : c;
-        var fa = String(a.f && a.f._file || "");
-        var fb = String(b.f && b.f._file || "");
-        var la = fa.toLowerCase();
-        var lb = fb.toLowerCase();
+        var wa = ftFontWeightOf(a.f);
+        var wb = ftFontWeightOf(b.f);
+        if (wa !== wb) return desc ? (wb - wa) : (wa - wb);
+        // 字重相同：按显示名称 / 文件名自然顺序打破平分，不用 PostScript 名
+        var la = String((a.f && (a.f.displayName || a.f.family || a.f.name)) || "").toLowerCase();
+        var lb = String((b.f && (b.f.displayName || b.f.family || b.f.name)) || "").toLowerCase();
         if (la !== lb) return la < lb ? -1 : 1;
+        var fa = String((a.f && a.f._file) || "").toLowerCase();
+        var fb = String((b.f && b.f._file) || "").toLowerCase();
         if (fa !== fb) return fa < fb ? -1 : 1;
-        return a.idx - b.idx;
+        return desc ? (b.idx - a.idx) : (a.idx - b.idx);
     });
     var same = true;
     for (i = 0; i < rows.length; i++) {
@@ -6650,17 +6790,11 @@ function applyGroupSortDom(gname, grp) {
     return true;
 }
 
-// 按 postScriptName 自然排序一个或多个字体组（与 Fonts 文件夹默认排序同一套比较规则）
-// desc=true 时按倒序（大→小）排
+// 按字重排序一个或多个字体组
+// desc=true 时按倒序（粗→细）排
 function sortFontGroupsByPostScriptName(names, silent, desc) {
     if (!names || !names.length) return 0;
-    var comparePS = (typeof FontFolder !== "undefined" && FontFolder &&
-        typeof FontFolder.comparePostScriptName === "function")
-        ? FontFolder.comparePostScriptName : null;
-    if (!comparePS) {
-        if (!silent) showToast("字体排序模块未加载", "error");
-        return 0;
-    }
+    var comparePS = null;
 
     var pickedIds = Object.keys(g_pickfont);
     var changedGroups = 0;

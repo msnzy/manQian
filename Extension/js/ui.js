@@ -431,37 +431,81 @@ $(document).on('click', ".reset_buttom", function () {
 });
 
 
-// 按持久化的设置应用标签筛选栏的显示 / 隐藏状态（启动时调用）
+// 筛选栏按钮三种状态循环：0 正常 → 1 隐藏筛选栏 → 2 拆开字体组 → 0 正常
+function ftGetFilterViewMode() {
+    var s = (typeof g_settings !== "undefined" && g_settings) ? g_settings : {};
+    if (s.flattenFontGroups) return 2;
+    if (s.tagsFilterHidden) return 1;
+    return 0;
+}
+
+// 独立设置项：分别隐藏功能栏 / 收藏栏、拆开字体组，并同步设置页开关
+function applyFilterDisplayOptions() {
+    var s = (typeof g_settings !== "undefined" && g_settings) ? g_settings : {};
+    $("body")
+        .toggleClass("ft-hide-bar-func", !!s.filterBarHideFunc)
+        .toggleClass("ft-hide-bar-fav", !!s.filterBarHideFav)
+        .toggleClass("ft-flatten-groups", !!s.flattenFontGroups);
+    $(".page7 .ftset_item").each(function () {
+        var key = String($(this).attr("data-key") || "");
+        if (!key) return;
+        $(this).toggleClass("on", !!s[key]);
+    });
+}
+
+// 按当前设置应用筛选栏显隐 / 字体组拆开状态（启动与切换时调用）
 function applyTagsFilterVisibility() {
-    var hidden = !!(typeof g_settings !== "undefined" && g_settings && g_settings.tagsFilterHidden);
+    var s = (typeof g_settings !== "undefined" && g_settings) ? g_settings : {};
+    var hidden = !!s.tagsFilterHidden;
     $(".chosebar_box").toggleClass("hide", hidden);
     $(".fontlist_box").toggleClass("top7", hidden);
     $(".topsl").toggleClass("hide", hidden);
+    applyFilterDisplayOptions();
     var $btn = $(".filter_buttom");
     $btn.toggleClass("off", hidden);
-    $btn.attr("title", hidden ? "显示筛选栏" : "隐藏筛选栏");
+    $btn.attr("title", (hidden ? "显示筛选栏" : "隐藏筛选栏") + "（右键设置）");
     if (typeof refWindowSize === "function") refWindowSize();
 }
 
-// 显示 / 隐藏标签筛选栏：只做界面显隐，不涉及定位逻辑；状态会记住
+// 左键：只隐藏 / 显示筛选栏
 function toggleTagsFilter() {
-    var hidden = !$(".chosebar_box").hasClass("hide");
-    if (typeof g_settings !== "undefined" && g_settings) {
-        g_settings.tagsFilterHidden = hidden;
-        if (typeof saveSettings === "function") saveSettings();
-    }
-    $(".chosebar_box").toggleClass("hide", hidden);
-    $(".fontlist_box").toggleClass("top7", hidden);
-    $(".topsl").toggleClass("hide", hidden);
-    var $btn = $(".filter_buttom");
-    $btn.toggleClass("off", hidden);
-    $btn.attr("title", hidden ? "显示筛选栏" : "隐藏筛选栏");
+    if (typeof g_settings === "undefined" || !g_settings) return;
+    g_settings.tagsFilterHidden = !g_settings.tagsFilterHidden;
+    if (typeof saveSettings === "function") saveSettings();
+    applyTagsFilterVisibility();
     $(".search_inp").val("");
-    if ($(".fontlist_search").is(":visible")) {
-        seacher_start("");
-    }
-    if (typeof refWindowSize === "function") refWindowSize();
+    if ($(".fontlist_search").is(":visible")) seacher_start("");
 }
+
+function ftOpenFilterSettingsPage() {
+    if (typeof showAppPage === "function") showAppPage("filtersettings", true);
+    applyFilterDisplayOptions();
+}
+
+$(document).on("contextmenu", ".filter_buttom", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    ftOpenFilterSettingsPage();
+    return false;
+});
+$(document).on("click", ".page7 .ftset_return", function (e) {
+    e.preventDefault();
+    if (typeof showAppPage === "function") showAppPage("main", true);
+    return false;
+});
+$(document).on("click", ".page7 .ftset_item", function (e) {
+    e.preventDefault();
+    var key = String($(this).attr("data-key") || "");
+    if (!key || typeof g_settings === "undefined" || !g_settings) return;
+    g_settings[key] = !g_settings[key];
+    if (typeof saveSettings === "function") saveSettings();
+    applyTagsFilterVisibility();
+});
+$(document).on("keydown", ".page7 .ftset_item", function (e) {
+    if (e.which === 13 || e.which === 32) { e.preventDefault(); $(this).trigger("click"); }
+});
+
+// 兼容旧调用：左键点击筛选栏按钮按三态循环
 
 // 从 PS 读取当前选中文字图层使用的字体，并在字体列表 / 检测页里定位
 function locateCurrentFont() {
@@ -914,6 +958,8 @@ function fontlistDisplayFromFamily() {
  * $scope 可选（jQuery 对象）：只处理指定容器，搜索结果渲染时无需重扫主列表。
  */
 function disambiguateLabels($scope) {
+    // 名称已经直接使用字体文件内的安装名称，不再根据字重自行拼接后缀
+    return;
     var roots = [];
     if ($scope && $scope.length) {
         var scoped = $scope.get();
@@ -1045,7 +1091,7 @@ function setPreviewFontTipContent(el, label) {
 
 function previewFontTipLabel($item) {
     // 优先显示字族（中文字体名），没有字族再退回全名 / PostScript 名
-    var family = $.trim(String($item.attr("font_family") || ""));
+    var family = $.trim(String($item.attr("font_display") || $item.attr("font_family") || ""));
     var name = $.trim(String($item.attr("font_name") || ""));
     var style = $.trim(String($item.attr("font_style") || ""));
     var ps = $.trim(String($item.attr("font_postscriptname") || ""));
@@ -1370,6 +1416,8 @@ $(".page3").hide();
 $(".page4").hide();
 $(".page5").hide();
 $(".page6").hide();
+$(".page7").hide();
+$(".page8").hide();
 
 
 
@@ -1402,7 +1450,7 @@ function ftRenameFontDisplayName(font, newName) {
         if (orig && newName === orig) delete g_settings.fontDisplayNames[psKey];
         else g_settings.fontDisplayNames[psKey] = newName;
     }
-    font.family = newName;
+    font.displayName = newName;
     saveSettings();
     try {
         var wantId = "fid" + font._id;
@@ -1410,7 +1458,7 @@ function ftRenameFontDisplayName(font, newName) {
             var $row = $(this);
             if ($row.hasClass("groupItem")) return;
             if (String($row.attr("id") || "") !== wantId) return;
-            $row.attr("font_family", newName);
+            $row.attr("font_display", newName);
             $row.children(".ft_lname").text(newName).attr("title", newName);
         });
     } catch (eDom) { }
@@ -1425,6 +1473,7 @@ function act_info(event) {
         $(".fontitem .info_pick.open").removeClass("open");
         var $closeItem = $(this).closest(".fontitem");
         $closeItem.children(".opbar").css({ top: "", webkitTransform: "", transform: "" });
+        try { $closeItem[0].style.removeProperty("--ft-head-center"); } catch (eHc2) { }
         $closeItem.removeClass("info_expanded");
         $(this).removeClass("info_open");
         $(this).parent().removeClass("info_open");
@@ -1436,33 +1485,34 @@ function act_info(event) {
     $(this).parent().addClass("info_open");
 
     var $item = $(this).closest(".fontitem");
-    // 记录展开前右侧三按钮的实际位置，展开后保持原位不动
+    // 记录展开前右侧三按钮的实际位置与标题行中心，展开后保持原位不动
     var $itemOpbar = $item.children(".opbar");
     var keepOpTop = null;
+    var keepHeadCenter = null;
     if ($itemOpbar.length) {
         try {
             var itemRect0 = $item[0].getBoundingClientRect();
             var opRect0 = $itemOpbar[0].getBoundingClientRect();
+            if (itemRect0.height > 0) keepHeadCenter = Math.round(itemRect0.height / 2);
             if (opRect0.height > 0) keepOpTop = Math.round(opRect0.top - itemRect0.top);
-        } catch (eOpRect) { keepOpTop = null; }
+        } catch (eOpRect) { keepOpTop = null; keepHeadCenter = null; }
     }
     var isGroup = $item.hasClass("groupItem");
-    var font;
+    var font = null;
     var groupFonts = null;
+    var groupName = "";
 
     if (isGroup) {
-        // 组信息：取组内首个字体
-        var gname = $item.attr("font_group_name") || "";
+        // 组信息：显示字体组本身的名称、字体数量、功能与删除
+        groupName = String($item.attr("font_group_name") || "");
         for (var i = 0; i < fontages.list.length; i++) {
-            if (fontages.list[i]._type === "group" && fontages.list[i].groupName === gname) {
+            if (fontages.list[i]._type === "group" && fontages.list[i].groupName === groupName) {
                 groupFonts = fontages.list[i].fonts || [];
-                if (groupFonts.length > 0) {
-                    font = groupFonts[0];
-                }
+                if (groupFonts.length > 0) font = groupFonts[0];
                 break;
             }
         }
-        if (!font) return false;
+        if (!groupFonts) groupFonts = [];
     } else {
         var fid = $item.attr("id").slice(3);
         font = fontages.index(fid);
@@ -1471,30 +1521,42 @@ function act_info(event) {
 
     var funcInfo = ftFuncTagInfo();
     var funcField = funcInfo.field;
-    var funcVals = ftFontFuncTags(font, funcField);
+    var funcVals = font ? ftFontFuncTags(font, funcField) : [];
     var curGroup = "";
     if (!isGroup) {
         try { curGroup = groupNameOfFont(font) || ""; } catch (eG) { curGroup = ""; }
     }
 
+    // 组显示字体组名称；字体显示安装名称（font.displayName）
+    var infoDisplayName = isGroup
+        ? groupName
+        : String(font.displayName || font.family || font.name || "");
     var o = {
-        family: font.family,
-        PostScriptName: font.postScriptName
+        family: infoDisplayName,
+        PostScriptName: isGroup ? "" : font.postScriptName
     };
 
     var $box = $('#tmpl_info_box').tmpl(o);
     var $ul = $box.find("ul").first();
+    if (isGroup) {
+        var $staticRows = $box.find(".info_static li");
+        var $row2 = $staticRows.eq(1);
+        $row2.find(".info_label").text("字体数量").attr("title", "字体数量");
+        $row2.find(".info_val").text(String(groupFonts.length) + " 个字体").removeClass("cantedit");
+    }
 
     // 「功能」行：点击右侧胶囊弹出下拉框，切换该字体（字体组 = 整组）的功能标签
-    $ul.append(
-        '<li class="info_ctrl_row info_func_row">' +
-        '<span class="info_label">' + escapeHtml(funcInfo.name) + '</span>' +
-        '<button type="button" class="info_pick info_func_pick' + (funcVals.length ? "" : " is_empty") + '" data-ctrl="func" title="点击切换' + escapeHtml(funcInfo.name) + '">' +
-        '<span class="info_pick_txt">' + escapeHtml(funcVals.length ? funcVals.join("、") : "无") + '</span>' +
-        '<i class="fa fa-angle-down info_pick_caret" aria-hidden="true"></i>' +
-        '</button>' +
-        '</li>'
-    );
+    if (font) {
+        $ul.append(
+            '<li class="info_ctrl_row info_func_row">' +
+            '<span class="info_label">' + escapeHtml(funcInfo.name) + '</span>' +
+            '<button type="button" class="info_pick info_func_pick' + (funcVals.length ? "" : " is_empty") + '" data-ctrl="func" title="点击切换' + escapeHtml(funcInfo.name) + '">' +
+            '<span class="info_pick_txt">' + escapeHtml(funcVals.length ? funcVals.join("、") : "无") + '</span>' +
+            '<i class="fa fa-angle-down info_pick_caret" aria-hidden="true"></i>' +
+            '</button>' +
+            '</li>'
+        );
+    }
 
     // 「字体组」行：字体可以切换到功能匹配的字体组（功能为「无」时可选全部字体组）
     if (!isGroup) {
@@ -1514,9 +1576,9 @@ function act_info(event) {
     $ul.append(
         '<li class="info_ctrl_row info_del_row">' +
         '<span class="info_label">删除</span>' +
-        '<button type="button" class="info_del_btn" data-ctrl="del" title="从字体库删除字体（字体文件送入回收站，可在回收站还原；点两次确认）">' +
+        '<button type="button" class="info_del_btn" data-ctrl="del" title="' + (isGroup ? "从字体库删除字体组内全部字体（字体文件送入回收站，可在回收站还原；点两次确认）" : "从字体库删除字体（字体文件送入回收站，可在回收站还原；点两次确认）") + '">' +
         '<i class="fa fa-trash-o" aria-hidden="true"></i>' +
-        '<span class="info_del_txt">删除字体</span>' +
+        '<span class="info_del_txt">' + (isGroup ? "删除字体组" : "删除字体") + '</span>' +
         '</button>' +
         '</li>'
     );
@@ -1530,6 +1592,9 @@ function act_info(event) {
 
     $(this).parent().after($box);
     $item.addClass("info_expanded");
+    if (keepHeadCenter !== null) {
+        try { $item[0].style.setProperty("--ft-head-center", keepHeadCenter + "px"); } catch (eHc) { }
+    }
     if (keepOpTop !== null && $itemOpbar.length) {
         $itemOpbar.css({ top: keepOpTop + "px", webkitTransform: "none", transform: "none" });
     }
@@ -1572,11 +1637,10 @@ function act_info(event) {
         return false;
     });
 
-    // 「名称」双击重命名：按 PostScript 名保存，随设置 / 字体库备份恢复
+    // 「名称」双击重命名：字体按 PostScript 名保存；字体组直接重命名字体组
     $box.on("dblclick", ".info_name_val", function (e) {
         e.preventDefault();
         e.stopPropagation();
-        if (isGroup) return false;
         var $val = $(this);
         if ($val.hasClass("info_name_editing")) return false;
         var oldText = $.trim($val.text());
@@ -1605,7 +1669,18 @@ function act_info(event) {
                 return;
             }
             $val.text(val).removeClass("is_empty").attr("data-raw", val);
-            ftRenameFontDisplayName(font, val);
+            if (isGroup) {
+                if (val === groupName) return;
+                var norm = (typeof normalizeGroupName === "function") ? normalizeGroupName(val) : val;
+                if (fontages.findGroupIndex(norm) !== -1) {
+                    if (typeof showToast === "function") showToast("已经有同名的字体组了", "warn");
+                    $val.text(groupName).attr("data-raw", groupName);
+                    return;
+                }
+                if (typeof renameFontGroup === "function") renameFontGroup(groupName, norm);
+            } else {
+                ftRenameFontDisplayName(font, val);
+            }
         }
         $inp.on("input", fitNameWidth);
         $inp.on("keydown", function (ev) {
@@ -1725,7 +1800,7 @@ function act_info(event) {
     var infoDelTimer = 0;
     function resetInfoDel() {
         if (infoDelTimer) { clearTimeout(infoDelTimer); infoDelTimer = 0; }
-        $box.find(".info_del_btn").removeClass("confirm").find(".info_del_txt").text("删除字体");
+        $box.find(".info_del_btn").removeClass("confirm").find(".info_del_txt").text(isGroup ? "删除字体组" : "删除字体");
     }
     $box.on("click", ".info_del_btn", function () {
         closeInfoMenus();
@@ -1737,6 +1812,10 @@ function act_info(event) {
             return false;
         }
         resetInfoDel();
+        if (isGroup) {
+            if (typeof removeFontGroupFromLibrary === "function") removeFontGroupFromLibrary(groupName);
+            return false;
+        }
         var ids = [];
         if (isGroup) {
             var gf = groupFonts || [];

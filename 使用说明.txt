@@ -1,12 +1,12 @@
 漫嵌（ManQian）· Photoshop 插件 安装说明
 
 一、解压
-ManQian-app-1.0.7z           代码逻辑
-ManQian-base-1.0.7z.001      模型包
-ManQian-base-1.0.7z.002      模型包
+ManQian-app-1.1.7z           代码逻辑
+ManQian-base-1.1.7z.001      模型包
+ManQian-base-1.1.7z.002      模型包
 
 全部下载下来、同一个文件夹内解压缩 会生成「漫嵌」文件夹
-后续更新只需下载 ManQian-app-1.0.7z 解压缩
+后续更新只需下载 ManQian-app-1.1.7z 解压缩
 
 二、安装
 把「漫嵌」文件夹复制到 %APPDATA%\Adobe\CEP\extensions

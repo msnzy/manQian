@@ -222,6 +222,8 @@ function ocrGenerateFontStyleLabel(style) {
 
 function ocrGenerateFontDisplayName(f) {
     if (!f) return "";
+    var displayName = $.trim(String(f.displayName || ""));
+    if (displayName) return displayName;
     var fam = $.trim(String(f.family || ""));
     var name = $.trim(String(f.name || ""));
     var ps = $.trim(String(f.postScriptName || ""));
@@ -248,7 +250,7 @@ function collectOcrGenerateFontEntries() {
             type: "font",
             ps: ps,
             label: ocrGenerateFontDisplayName(f),
-            family: String(f.family || ""),
+            family: String(f.displayName || f.family || ""),
             name: String(f.name || ""),
             style: String(f.style || ""),
             group: String(groupName || "")
