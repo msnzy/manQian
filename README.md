@@ -16,9 +16,9 @@
 <td>|</td>
 <td><a href="https://msnzy.github.io/manQian/video.html?v=7">修补图像</a></td>
 <td>|</td>
-<td><a href="https://msnzy.github.io/manQian/video.html?v=8">设置功能</a></td>
-<td>|</td>
 <td><a href="https://msnzy.github.io/manQian/video.html?v=9">下拉框功能</a></td>
+<td>|</td>
+<td><a href="https://msnzy.github.io/manQian/video.html?v=8">设置功能</a></td>
 </tr>
 <tr>
 <td colspan="17" align="center">
