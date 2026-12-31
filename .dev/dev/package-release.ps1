@@ -68,8 +68,8 @@ New-Item -ItemType Directory -Path $appExt -Force | Out-Null
 Write-Host "正在复制静态资源到 base\漫嵌 ..."
 $baseDirs = @(
     @{ Src = (Join-Path $programSrc "runtime"); Dst = (Join-Path $baseExt "runtime") },
-    @{ Src = (Join-Path $programSrc "ocr\models"); Dst = (Join-Path $baseExt "ocr\models") },
-    @{ Src = (Join-Path $programSrc "ocr\yuzumarker-fontdetection"); Dst = (Join-Path $baseExt "ocr\yuzumarker-fontdetection") }
+    @{ Src = (Join-Path $programSrc "model\ocr\models"); Dst = (Join-Path $baseExt "model\ocr\models") },
+    @{ Src = (Join-Path $programSrc "model\ocr\yuzumarker-fontdetection"); Dst = (Join-Path $baseExt "model\ocr\yuzumarker-fontdetection") }
 )
 foreach ($bd in $baseDirs) {
     if (Test-Path -LiteralPath $bd.Src) {
@@ -77,22 +77,31 @@ foreach ($bd in $baseDirs) {
         if ($LASTEXITCODE -ge 8) { throw "复制 $($bd.Src) 失败（robocopy exit=$LASTEXITCODE）" }
     }
 }
-$lamaSrc = Join-Path $programSrc "repair\lama-manga.safetensors"
+$lamaSrc = Join-Path $programSrc "model\repair\lama-manga.safetensors"
 if (Test-Path -LiteralPath $lamaSrc) {
-    $lamaDst = Join-Path $baseExt "repair"
+    $lamaDst = Join-Path $baseExt "model\repair"
     New-Item -ItemType Directory -Path $lamaDst -Force | Out-Null
     Copy-Item -LiteralPath $lamaSrc -Destination (Join-Path $lamaDst "lama-manga.safetensors") -Force
+}
+# 布局检测模型：权重放 base，配置文件留在 app 随代码更新
+$tdSrc = Join-Path $programSrc "model\text-detection"
+if (Test-Path -LiteralPath $tdSrc) {
+    $tdDst = Join-Path $baseExt "model\text-detection"
+    New-Item -ItemType Directory -Path $tdDst -Force | Out-Null
+    Get-ChildItem -LiteralPath $tdSrc -File -Filter "*.safetensors" -ErrorAction SilentlyContinue | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $tdDst $_.Name) -Force
+    }
 }
 Copy-Fonts $baseRoot
 
 Write-Host "正在复制程序代码到 app\漫嵌 ..."
 $excludeDirs = @(
     (Join-Path $programSrc "runtime"),
-    (Join-Path $programSrc "ocr\models"),
-    (Join-Path $programSrc "ocr\yuzumarker-fontdetection"),
+    (Join-Path $programSrc "model\ocr\models"),
+    (Join-Path $programSrc "model\ocr\yuzumarker-fontdetection"),
     "__pycache__", ".cache", ".git", ".hotreload-dev"
 )
-$roboArgs = @($programSrc, $appExt, "/E", "/MT:16", "/R:1", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/XD") + $excludeDirs + @("/XF", ".hotreload", ".hotreload-dev", "Thumbs.db", "lama-manga.safetensors")
+$roboArgs = @($programSrc, $appExt, "/E", "/MT:16", "/R:1", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/XD") + $excludeDirs + @("/XF", ".hotreload", ".hotreload-dev", "Thumbs.db", "*.safetensors")
 & robocopy @roboArgs | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "复制 app 程序代码失败（robocopy exit=$LASTEXITCODE）" }
 Copy-CommonFiles $appRoot
@@ -103,7 +112,7 @@ foreach ($junk in @(".hotreload", ".hotreload-dev")) {
 $baseSize = (Get-ChildItem -LiteralPath (Join-Path $OutDir "base") -Recurse -File | Measure-Object Length -Sum).Sum
 $appSize = (Get-ChildItem -LiteralPath (Join-Path $OutDir "app") -Recurse -File | Measure-Object Length -Sum).Sum
 "已生成拆分发布目录：{0}" -f $OutDir
-"  base\漫嵌（静态资源，约 {0:N1} MB）：Extension\runtime + ocr\models + ocr\yuzumarker-fontdetection + repair\lama-manga.safetensors + Fonts" -f ($baseSize / 1MB)
+"  base\漫嵌（静态资源，约 {0:N1} MB）：Extension\runtime + model\ocr\models + model\ocr\yuzumarker-fontdetection + model\repair\lama-manga.safetensors + model\text-detection 权重 + Fonts" -f ($baseSize / 1MB)
 "  app\漫嵌（程序代码，约 {0:N1} MB）：Extension 其余文件 + CSXS\manifest.xml + 使用说明.txt + 漫嵌签名.reg" -f ($appSize / 1MB)
 "打包示例（在 base / app 目录内分别执行）："
 "  7z a -t7z -mx=5 -v1450m ManQian-base-<版本>.7z 漫嵌"

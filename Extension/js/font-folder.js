@@ -111,7 +111,148 @@
             if (langs.indexOf(r3.language) === -1) langs.push(r3.language);
         }
         out.famLangs = langs;
+        // 厂商 / 版权等元数据（用于自动识别厂商大类）
+        out.manufacturer = pickLang(8, FAM_LANGS) || pickLang(8, [0x409]) || pickAny(8);
+        out.designer = pickLang(9, FAM_LANGS) || pickLang(9, [0x409]) || pickAny(9);
+        out.copyright = pickAny(0) || pickAny(13) || pickAny(14);
+        out.vendorUrl = pickAny(11) || pickAny(12);
         return out;
+    }
+
+    // 解析 SFNT cmap 表（format 4 / 12），返回支持字形的 Unicode 码点区间 [[start, end], ...]（已排序合并）
+    function parseFontCmapTable(buf) {
+        var ranges = [];
+        if (!buf || buf.length < 6) return ranges;
+        function addRange(a, b) {
+            if (!(b >= a)) return;
+            if (a < 0) a = 0;
+            if (b > 0x10FFFF) b = 0x10FFFF;
+            ranges.push([a, b]);
+        }
+        try {
+            var numTables = buf.readUInt16BE(2);
+            var bestOff = 0, bestFormat = 0, bestScore = -1;
+            for (var i = 0; i < numTables; i++) {
+                var p = 4 + i * 8;
+                if (p + 8 > buf.length) break;
+                var pid = buf.readUInt16BE(p);
+                var eid = buf.readUInt16BE(p + 2);
+                var off = buf.readUInt32BE(p + 4);
+                if (off + 4 > buf.length) continue;
+                var fmt = buf.readUInt16BE(off);
+                if (fmt !== 4 && fmt !== 12) continue;
+                var score = 0;
+                if (fmt === 12) score = (pid === 3 && eid === 10) ? 6 : ((pid === 0) ? 5 : 3);
+                else score = (pid === 3 && eid === 1) ? 4 : ((pid === 0) ? 3 : 1);
+                if (score > bestScore) { bestScore = score; bestOff = off; bestFormat = fmt; }
+            }
+            if (!bestOff) return ranges;
+            if (bestFormat === 12) {
+                if (bestOff + 16 <= buf.length) {
+                    var nGroups = buf.readUInt32BE(bestOff + 12);
+                    if (nGroups > 0 && nGroups < 200000) {
+                        var gp = bestOff + 16;
+                        for (var g = 0; g < nGroups && gp + 12 <= buf.length; g++, gp += 12) {
+                            addRange(buf.readUInt32BE(gp), buf.readUInt32BE(gp + 4));
+                        }
+                    }
+                }
+            } else if (bestFormat === 4 && bestOff + 14 <= buf.length) {
+                var segX2 = buf.readUInt16BE(bestOff + 6);
+                var segs = segX2 / 2;
+                if (segs > 0 && segs < 65536) {
+                    var endPos = bestOff + 14;
+                    var startPos = endPos + segX2 + 2;
+                    var deltaPos = startPos + segX2;
+                    var rangePos = deltaPos + segX2;
+                    if (rangePos + segX2 <= buf.length) {
+                        for (var s = 0; s < segs; s++) {
+                            var endC = buf.readUInt16BE(endPos + s * 2);
+                            var startC = buf.readUInt16BE(startPos + s * 2);
+                            var delta = buf.readInt16BE(deltaPos + s * 2);
+                            var ro = buf.readUInt16BE(rangePos + s * 2);
+                            if (startC === 0xFFFF && endC === 0xFFFF) continue;
+                            if (startC > endC) continue;
+                            if (ro === 0) {
+                                if (endC <= 0xFFFE) addRange(startC, endC);
+                            } else {
+                                var roBase = rangePos + s * 2;
+                                var runStart = -1, runEnd = -1;
+                                for (var c = startC; c <= endC && c <= 0xFFFE; c++) {
+                                    var gpPos = roBase + ro + (c - startC) * 2;
+                                    if (gpPos + 2 > buf.length) break;
+                                    var gid = buf.readUInt16BE(gpPos);
+                                    if (gid !== 0) {
+                                        if (runStart < 0) runStart = c;
+                                        runEnd = c;
+                                    } else if (runStart >= 0) {
+                                        addRange(runStart, runEnd);
+                                        runStart = -1;
+                                    }
+                                }
+                                if (runStart >= 0) addRange(runStart, runEnd);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e) { }
+        if (ranges.length > 1) {
+            ranges.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+            var merged = [ranges[0]];
+            for (var r = 1; r < ranges.length; r++) {
+                var last = merged[merged.length - 1];
+                if (ranges[r][0] <= last[1] + 1) {
+                    if (ranges[r][1] > last[1]) last[1] = ranges[r][1];
+                } else {
+                    merged.push(ranges[r]);
+                }
+            }
+            ranges = merged;
+        }
+        return ranges;
+    }
+
+    function cmapCoversCode(ranges, code) {
+        if (!ranges || !ranges.length) return true;
+        var lo = 0, hi = ranges.length - 1;
+        while (lo <= hi) {
+            var mid = (lo + hi) >> 1;
+            var rg = ranges[mid];
+            if (code < rg[0]) hi = mid - 1;
+            else if (code > rg[1]) lo = mid + 1;
+            else return true;
+        }
+        return false;
+    }
+
+    // 计算字体 cmap 区间对一段文本的覆盖情况：{ total, covered, missing: [字符...] }
+    // ranges 为空时视为未知（不判缺字，全部计为覆盖）
+    function cmapCoverage(ranges, text) {
+        var s = String(text === undefined || text === null ? "" : text);
+        var total = 0, covered = 0;
+        var missing = [];
+        var seen = {};
+        for (var i = 0; i < s.length; i++) {
+            var code = s.charCodeAt(i);
+            if (code === 13 || code === 10 || code === 9 || code === 32 || code === 0x3000) continue; // 空白不算
+            if (code >= 0xD800 && code <= 0xDBFF && i + 1 < s.length) {
+                var lo2 = s.charCodeAt(i + 1);
+                if (lo2 >= 0xDC00 && lo2 <= 0xDFFF) {
+                    code = ((code - 0xD800) << 10) + (lo2 - 0xDC00) + 0x10000;
+                    i++;
+                }
+            }
+            var ch = code > 0xFFFF
+                ? String.fromCharCode(0xD800 + ((code - 0x10000) >> 10), 0xDC00 + ((code - 0x10000) & 0x3FF))
+                : String.fromCharCode(code);
+            if (seen[ch]) continue;
+            seen[ch] = true;
+            total++;
+            if (cmapCoversCode(ranges, code)) covered++;
+            else missing.push(ch);
+        }
+        return { total: total, covered: covered, missing: missing };
     }
 
     function langFromNameLangs(langs) {
@@ -142,6 +283,41 @@
         if (gb || big5) return "中文";
         if (kor) return "韩文";
         if (jis) return "日文";
+        return "";
+    }
+
+    function guessVendor(meta, fileName, groupName) {
+        var m = meta || {};
+        var all = [m.vendorId, m.manufacturer, m.designer, m.copyright, m.vendorUrl,
+            m.full, m.fullLocal, m.family, m.ps, fileName, groupName].join(" ");
+        var low = String(all || "").toLowerCase();
+        var rules = [
+            [/(^|[^a-z])(dyna|dynacomware)([^a-z]|$)|华康|華康/, "华康"],
+            [/bdfz|founder|方正/, "方正"],
+            [/zitiguanjia|hanmeihutong|字体管家|字體管家/, "字体管家"],
+            [/wenyuan|wen\s*yuan|文渊|文源/, "文渊"],
+            [/hanyi|汉仪|漢儀/, "汉仪"],
+            [/makefont|造字工房/, "造字工房"],
+            [/zcool|站酷/, "站酷"],
+            [/source\s*han|思源|noto/, "思源"],
+            [/microsoft|微软|微軟/, "微软"],
+            [/apple|苹果|蘋果/, "苹果"],
+            [/pangmen|庞门正道|龐門正道/, "庞门正道"],
+            [/yegengyou|叶根友|葉根友/, "叶根友"],
+            [/zihun|字魂/, "字魂"],
+            [/ruizi|锐字|銳字/, "锐字"],
+            [/muyao|沐瑶|沐瑤/, "沐瑶"],
+            [/hellofont|字由/, "字由"],
+            [/sucaijishi|素材集市/, "素材集市"]
+        ];
+        for (var i = 0; i < rules.length; i++) {
+            if (rules[i][0].test(low)) return rules[i][1];
+        }
+        // 没有命中常见品牌时，回退到字体文件里的厂商 / 设计者名称
+        var cand = String(m.manufacturer || m.designer || "").replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
+        if (cand && cand.length <= 30 && !/^(unknown|unknown author|none|n\/?a|font|regular|aa)$/i.test(cand)) return cand;
+        var vid = String(m.vendorId || "").replace(/^\s+|\s+$/g, "");
+        if (vid && !/^(uknw|none|n\/?a)$/i.test(vid)) return vid;
         return "";
     }
 
@@ -191,13 +367,14 @@
                 var dir = B.alloc(16 * numTables);
                 fs.readSync(fd, dir, 0, 16 * numTables, base + 12);
 
-                var os2 = null, nameRec = null;
+                var os2 = null, nameRec = null, cmapRec = null;
                 for (var t = 0; t < numTables; t++) {
                     var tag = dir.toString("latin1", t * 16, t * 16 + 4);
                     var off = dir.readUInt32BE(t * 16 + 8);
                     var len = dir.readUInt32BE(t * 16 + 12);
                     if (tag === "OS/2") os2 = { off: off, len: len };
                     else if (tag === "name") nameRec = { off: off, len: len };
+                    else if (tag === "cmap") cmapRec = { off: off, len: len };
                 }
 
                 var cps = 0;
@@ -207,7 +384,8 @@
                     cps = cb.readUInt32BE(0);
                 }
 
-                var meta = { ps: "", family: "", style: "", full: "", fullLocal: "", weight: 0, families: [], famLangs: [], lang: "" };
+                var meta = { ps: "", family: "", style: "", full: "", fullLocal: "", weight: 0, families: [], famLangs: [], lang: "",
+                    vendorId: "", manufacturer: "", designer: "", copyright: "", vendorUrl: "", vendor: "", cmap: [] };
                 if (nameRec && nameRec.len > 6) {
                     var nlen = Math.min(nameRec.len, 400000);
                     var nb = B.alloc(nlen);
@@ -220,11 +398,25 @@
                     meta.fullLocal = names.fullLocal || "";
                     meta.families = names.families || [];
                     meta.famLangs = names.famLangs || [];
+                    meta.manufacturer = names.manufacturer || "";
+                    meta.designer = names.designer || "";
+                    meta.copyright = names.copyright || "";
+                    meta.vendorUrl = names.vendorUrl || "";
+                }
+                if (os2 && os2.len >= 62) {
+                    var vb = B.alloc(4);
+                    fs.readSync(fd, vb, 0, 4, os2.off + 58);
+                    meta.vendorId = vb.toString("latin1").replace(/\0/g, "").replace(/^\s+|\s+$/g, "");
                 }
                 if (os2 && os2.len >= 6) {
                     var wb = B.alloc(2);
                     fs.readSync(fd, wb, 0, 2, os2.off + 4);
                     meta.weight = wb.readUInt16BE(0) || 0;
+                }
+                if (cmapRec && cmapRec.len > 4 && cmapRec.len < 4000000) {
+                    var cb2 = B.alloc(cmapRec.len);
+                    var readN = fs.readSync(fd, cb2, 0, cmapRec.len, cmapRec.off);
+                    if (readN > 0) meta.cmap = parseFontCmapTable(readN === cmapRec.len ? cb2 : cb2.slice(0, readN));
                 }
 
                 // OS/2 代码页位最可靠：内置华康字体同时带 0x404/0x804 名字记录，
@@ -261,19 +453,26 @@
         out.name = internalFamily || internalName;
         out.family = internalName || internalFamily;
         out.postScriptName = String(m.postScriptName || "");
-        var tags = [];
-        function addTag(arr) {
+        var tags = {};
+        function addTagToMap(key, arr) {
             if (Object.prototype.toString.call(arr) !== "[object Array]") return;
+            var clean = [];
             for (var i = 0; i < arr.length; i++) {
                 var s = String(arr[i] === undefined || arr[i] === null ? "" : arr[i]);
-                if (s && tags.indexOf(s) === -1) tags.push(s);
+                if (s && clean.indexOf(s) === -1) clean.push(s);
+            }
+            if (clean.length) tags[key] = clean;
+        }
+        if (m.tags && typeof m.tags === "object" && Object.prototype.toString.call(m.tags) !== "[object Array]") {
+            for (var tk in m.tags) {
+                if (!Object.prototype.hasOwnProperty.call(m.tags, tk)) continue;
+                addTagToMap(tk, m.tags[tk]);
             }
         }
-        addTag(m.tags);
         for (var k in m) {
             if (!Object.prototype.hasOwnProperty.call(m, k)) continue;
             if (k.indexOf("tags_") !== 0 || k === "tags_favorite") continue;
-            addTag(m[k]);
+            addTagToMap(k.slice(5), m[k]);
         }
         out.tags = tags;
         out.favorite = !!(m.favorite !== undefined ? m.favorite : m.tags_favorite);
@@ -293,6 +492,7 @@
             style: "Regular",
             firstname: "",
             tags_lang: [],
+            tags_vendor: [],
             tags_com: [],
             tags_type: [],
             tags_weight: [],
@@ -301,8 +501,21 @@
             tags_favorite: !!src.favorite
         };
         if (Object.prototype.toString.call(src.tags) === "[object Array]") {
+            // 旧格式：单一 tags 数组；交给主程序按旧版「功能」标签迁移到自定义
             for (var i = 0; i < src.tags.length; i++) {
                 if (src.tags[i] !== undefined && src.tags[i] !== null && String(src.tags[i])) meta.tags_lang.push(String(src.tags[i]));
+            }
+        } else if (src.tags && typeof src.tags === "object") {
+            for (var tk in src.tags) {
+                if (!Object.prototype.hasOwnProperty.call(src.tags, tk)) continue;
+                var arr = src.tags[tk];
+                if (Object.prototype.toString.call(arr) !== "[object Array]") continue;
+                var field = "tags_" + String(tk).replace(/^tags_/, "");
+                var outArr = [];
+                for (var j = 0; j < arr.length; j++) {
+                    if (arr[j] !== undefined && arr[j] !== null && String(arr[j])) outArr.push(String(arr[j]));
+                }
+                meta[field] = outArr;
             }
         }
         return meta;
@@ -571,7 +784,9 @@
                 relPath: (groupName ? groupName + "/" : "") + fileName,
                 group: groupName || "",
                 lang: meta.lang || guessLangByName(full, fam, ps),
-                families: meta.families || []
+                vendor: guessVendor(meta, fileName, groupName),
+                families: meta.families || [],
+                cmap: meta.cmap || []
             });
         }
         return out;
@@ -1395,11 +1610,13 @@
             var key = fp.toLowerCase();
             var e = byFile[key];
             if (!e) {
-                e = { filePath: fp, fileName: f.file || "", family: f.family || "", names: [] };
+                e = { filePath: fp, fileName: f.file || "", family: f.family || "", displayName: f.name || f.displayName || f.family || "", names: [] };
                 byFile[key] = e;
                 entries.push(e);
             }
-            var names = [f.family, f.name, f.postScriptName];
+            // 判重 / 注册表数值名称只用完整字体名（含字重）与 PostScript 名；
+            // 不要把同族共享的字族名 family 放进来，否则同族其它字重会被误判为已安装。
+            var names = [f.name, f.displayName, f.postScriptName];
             for (var n = 0; n < names.length; n++) {
                 if (names[n] && e.names.indexOf(names[n]) === -1) e.names.push(names[n]);
             }
@@ -1769,6 +1986,8 @@
         // 供面板与测试复用的离线语言识别工具
         detectLang: guessLangByName,
         langFromNameLangs: langFromNameLangs,
-        langFromCodePage: codePageToLang
+        langFromCodePage: codePageToLang,
+        parseFontCmapTable: parseFontCmapTable,
+        cmapCoverage: cmapCoverage
     };
 });

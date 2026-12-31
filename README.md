@@ -29,12 +29,12 @@
 整个插件 **完全离线运行**，推理模型与 Python 运行时随完整包分发，运行时不联网。
 
 # 一、解压
-- ManQian-app-1.1.7z           代码逻辑
-- ManQian-base-1.1.7z.001      模型包
-- ManQian-base-1.1.7z.002      模型包
+- ManQian-app-1.2.7z           代码逻辑
+- ManQian-base-1.2.7z.001      模型包
+- ManQian-base-1.2.7z.002      模型包
 
 1. 全部下载下来、同一个文件夹内解压缩 会生成「漫嵌」文件夹
-2. 后续更新只需下载 ManQian-app-1.1.7z 解压缩
+2. 后续更新只需下载 ManQian-app-1.2.7z 解压缩
 
 # 二、安装
 1. 把「漫嵌」文件夹复制到 %APPDATA%\Adobe\CEP\extensions

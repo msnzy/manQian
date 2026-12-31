@@ -20,9 +20,9 @@
 
 | 模型 | 位置 | 来源 / 许可说明 |
 |---|---|---|
-| PP-OCRv6 medium det / rec | `ocr/models/PP-OCRv6_medium_*` | PaddlePaddle HuggingFace 仓库（PaddleOCR 系，Apache-2.0；请以模型仓库内 README / LICENSE 为准） |
-| YuzuMarker FontDetection（ResNet50 safetensors 转换版） | `ocr/yuzumarker-fontdetection/` | mayocream/yuzumarker-fontdetection，声明 MIT；上游 JeffersonQin/YuzuMarker.FontDetection，训练字体集合为 VCB-Studio CJK 字体包（字体本身未随模型分发） |
-| LaMa Manga Inpainting（Big-LaMa FFCResNetGenerator） | `repair/lama-manga.safetensors` | 详见 `repair/README.md`：声明 MIT；上游 LaMa（advimman/lama）与 Sanster 模型发布页，分发前请复核权重条款 |
+| PP-OCRv6 medium det / rec | `model/ocr/models/PP-OCRv6_medium_*` | PaddlePaddle HuggingFace 仓库（PaddleOCR 系，Apache-2.0；请以模型仓库内 README / LICENSE 为准） |
+| YuzuMarker FontDetection（ResNet50 safetensors 转换版） | `model/ocr/yuzumarker-fontdetection/` | mayocream/yuzumarker-fontdetection，声明 MIT；上游 JeffersonQin/YuzuMarker.FontDetection，训练字体集合为 VCB-Studio CJK 字体包（字体本身未随模型分发） |
+| LaMa Manga Inpainting（Big-LaMa FFCResNetGenerator） | `model/repair/lama-manga.safetensors` | 详见 `model/repair/README.md`：声明 MIT；上游 LaMa（advimman/lama）与 Sanster 模型发布页，分发前请复核权重条款 |
 
 ## 字体（`Fonts/`）
 

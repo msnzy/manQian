@@ -236,6 +236,23 @@
         assert(false, "font lang detection exception", String(eLang && eLang.stack || eLang));
     }
 
+    // 2.7) 字体 cmap 覆盖检查（OCR 生成图层缺字预检 / 自动换覆盖字体）
+    try {
+        var FF = window.FontFolder;
+        assert(typeof FF.parseFontCmapTable === "function" && typeof FF.cmapCoverage === "function", "font cmap helpers exposed");
+        var ranges = [[0x4E00, 0x4E5F], [0x4E80, 0x4EFF], [0x20000, 0x20010]];
+        var c1 = FF.cmapCoverage(ranges, "一丁\u4E80\ud840\udc00");
+        assert(c1.total === 4 && c1.covered === 4 && c1.missing.length === 0, "cmap coverage full", JSON.stringify(c1));
+        var c2 = FF.cmapCoverage(ranges, "裝一起");
+        assert(c2.total === 3 && c2.covered === 1 && c2.missing.join("") === "裝起", "cmap coverage missing chars", JSON.stringify(c2));
+        var c3 = FF.cmapCoverage(null, "任意");
+        assert(c3.total === 2 && c3.missing.length === 0, "cmap coverage unknown ranges treated as covered");
+        var c4 = FF.cmapCoverage(ranges, "一 丁\n");
+        assert(c4.total === 2 && c4.covered === 2, "cmap coverage ignores whitespace/newlines");
+    } catch (eCmap) {
+        assert(false, "font cmap coverage exception", String(eCmap && eCmap.stack || eCmap));
+    }
+
     // 3) 关键改动的静态断言（防回归）
     var mainSrc = xhr(PROGRAM + "js/main.js") || "";
     var dragSrc = xhr(PROGRAM + "js/drag.js") || "";
@@ -274,13 +291,13 @@
     assert(indexSrc.indexOf("ft_help_overlay") === -1 && indexSrc.indexOf("help_card") === -1, "help panel removed");
     assert(indexSrc.indexOf("font_lib_path_row") === -1 && indexSrc.indexOf("fontlib_sub") >= 0 && indexSrc.indexOf("可以将字体拖入插件界面安装") >= 0, "font library path row removed, head drag hint");
     assert(indexSrc.indexOf("ft_help_hint") === -1 && indexSrc.indexOf("操作提示") === -1, "settings help hint removed");
-    assert(mainSrc.indexOf("updateFontLibCardInfo") >= 0 && mainSrc.indexOf("ftOpenFontLibrarySettings") >= 0, "font library settings actions wired");
+    assert(mainSrc.indexOf("updateFontLibCardInfo") >= 0 && mainSrc.indexOf("ftOpenFontsFolder") >= 0, "font library settings actions wired");
     assert(settingsSrc.indexOf("renderOcrGenerateFontOptions") >= 0 && settingsSrc.indexOf("g_ocrFontPickerEntries") >= 0, "new OCR font picker renderer present");
     assert(dragSrc.indexOf("bindTagDropZone") >= 0 && dragSrc.indexOf("dragReorderFontages") >= 0, "drag.js split loaded");
     assert(tagsSrc.indexOf("tagGroupById") >= 0 && tagsSrc.indexOf("renderTagManage") >= 0, "tags.js split loaded");
     assert(indexSrc.indexOf("js/drag.js") >= 0 && indexSrc.indexOf("js/tags.js") >= 0 && indexSrc.indexOf("js/tags.js") < indexSrc.indexOf("js/main.js"), "index.html loads drag/tags before main.js");
     assert(mainSrc.indexOf("ftRenderLibEmptyTip") >= 0 && mainSrc.indexOf("lib-empty-tip") >= 0, "main list empty library guide present");
-    assert(fcSrc.indexOf("fc_lib_hint") >= 0 && fcSrc.indexOf("missingPanelCount") >= 0, "fontcheck Fonts library hint present");
+    assert(fcSrc.indexOf("fc_lib_hint") === -1 && fcSrc.indexOf("fcLocateLayerFonts") >= 0 && fcSrc.indexOf("fcDisplayPath") >= 0, "fontcheck library hint removed, multi-font locate & OCR group path hidden");
     assert(lsSrc.indexOf("PYTHONDONTWRITEBYTECODE") >= 0, "services avoid writing __pycache__ into extension");
     assert(fcSrc.indexOf("不在字体库中") >= 0 && uiSrc.indexOf("不在字体库中") >= 0, "Fonts-only reminders in locate/fontcheck");
     assert(ocrSrc.indexOf("FTLocalService.ensureService") >= 0, "ocr-ui.js uses FTLocalService.ensureService");
@@ -288,7 +305,9 @@
     assert(ocrSrc.indexOf("?token=") >= 0, "report url includes token");
     assert(ocrSrc.indexOf("FT_OCR_PORT = 0") >= 0, "no fixed OCR port default");
     assert(ocrSrc.indexOf("startOcrLayerPoll") >= 0, "OCR layer polling starts on demand");
-    assert(fcSrc.indexOf("realFontCount") >= 0 && fcSrc.indexOf("startFontCheckDocPoll") >= 0, "fontcheck real font count & lazy doc poll");
+    assert(ocrSrc.indexOf("ocrPickGenerateFont(genTextAll)") >= 0 && ocrSrc.indexOf("ocrFontCovers") >= 0 && ocrSrc.indexOf("g_ocrFontPickInfo") >= 0 && ocrSrc.indexOf("origin: info.origin || [0, 0]") >= 0 && ocrSrc.indexOf("res.clipWidth") >= 0, "OCR expand coords & font coverage pre-check wired");
+    assert(mainSrc.indexOf("_cmapRanges") >= 0 && fontSrc.indexOf("parseFontCmapTable") >= 0 && fontSrc.indexOf("cmapCoverage") >= 0, "font cmap parsing & coverage wired");
+    assert(fcSrc.indexOf("realFontCount") >= 0 && fcSrc.indexOf("runFontCheck(") >= 0 && fcSrc.indexOf("startFontCheckDocPoll") === -1, "fontcheck real font count & manual re-detect");
     assert(searchSrc.indexOf("font_search_summary") >= 0 && searchSrc.indexOf("ftSearchHighlightHtml") >= 0, "search summary & highlight");
     assert(settingsSrc.indexOf("applyBarVisibility") >= 0, "settings-ui.js split loaded");
     assert(uiSrc.indexOf("wasAtBottom") >= 0 && uiSrc.indexOf("pr.bottom > er.bottom") >= 0, "picking dock avoids covering last row");

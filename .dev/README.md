@@ -27,9 +27,9 @@
 |---|---|---|
 | Python 运行时 | `runtime/python/` | Python 3.11.0 + 锁定依赖（见 `requirements-runtime.lock`），含 torch / transformers / fastapi / uvicorn / opencv / pillow 等 |
 | PyTorch（双构建） | `runtime/python/.../site-packages/torch`（启用） + `runtime/torch-cpu/`（CPU 备份） | CUDA 版 torch 2.14.1+cu130 为默认（GPU 可用时自动用 CUDA，也可在修补参数里选 CPU）；CPU 版 torch 2.15.0+cpu 完整保留，用 `python tools/switch_torch.py --to cpu|cuda` 可整组切换（同一磁盘内改名，即时完成） |
-| PP-OCRv6 文字检测/识别 | `ocr/models/PP-OCRv6_medium_det_safetensors`、`..._rec_safetensors` | 随插件内置，`ocr_server.py` 强制 `HF_HUB_OFFLINE=1` / `TRANSFORMERS_OFFLINE=1`，不再联网下载 |
-| YuzuMarker 字体识别 | `ocr/yuzumarker-fontdetection/model.safetensors`（同目录 `demo_fonts/0..6149.jpg` = 6150 张候选字体样例图，共约 46MB，报告页按需读取） | 右键「识别字体」时按需加载 |
-| LaMa 漫画修补 | `repair/lama-manga.safetensors` | 修补面板按需加载 |
+| PP-OCRv6 文字检测/识别 | `model/ocr/models/PP-OCRv6_medium_det_safetensors`、`..._rec_safetensors` | 随插件内置，`ocr_server.py` 强制 `HF_HUB_OFFLINE=1` / `TRANSFORMERS_OFFLINE=1`，不再联网下载 |
+| YuzuMarker 字体识别 | `model/ocr/yuzumarker-fontdetection/model.safetensors`（同目录 `demo_fonts/0..6149.jpg` = 6150 张候选字体样例图，共约 46MB，报告页按需读取） | 右键「识别字体」时按需加载 |
+| LaMa 漫画修补 | `model/repair/lama-manga.safetensors` | 修补面板按需加载 |
 | 拼音首字母 | `node_modules/pinyin`（2.11.2，含 object-assign / commander / keypress） | `js/search-ui.js` 通过 `require("pinyin")` 加载，不再使用内置纯 JS 字表 |
 | 字体库（程序外层） | `../Fonts/`（即 `漫嵌/Fonts/`，安装后为 `extensions/漫嵌/Fonts/`） | 见下方字体许可提示 |
 
@@ -65,8 +65,8 @@
 │  │  └─ ui.js  font-folder.js  repair.js  PS_theme.js  i18n.js  hot-reload.js
 │  ├─ node_modules/             pinyin@2.11.2 及其依赖（搜索使用）
 │  ├─ jsx/jsx_main.jsx          Photoshop ExtendScript 桥接
-│  ├─ ocr/                      OCR / 字体识别 / 报告服务与模型（ocr_server.py、report_core.py、report_server.py、service_guard.py、models/、yuzumarker-fontdetection/）
-│  ├─ repair/                   LaMa 修补服务与模型（repair_server.py、lama-manga.safetensors）
+│  ├─ model/ocr/                      OCR / 字体识别 / 报告服务与模型（ocr_server.py、report_core.py、report_server.py、service_guard.py、models/、yuzumarker-fontdetection/）
+│  ├─ model/repair/                   LaMa 修补服务与模型（repair_server.py、lama-manga.safetensors）
 │  ├─ tools/font_install.py     字体安装 / 清理助手（ctypes + winreg，替代 PowerShell）
 │  ├─ runtime/python/           自包含 Python 运行时
 │  └─ CSXS/manifest.xml         扩展自身清单（安装时据此生成顶层包装清单）

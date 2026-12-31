@@ -653,95 +653,77 @@ a:visited {
 }
 
 .fc_chip {
-    border-color: rgba(79, 169, 240, 0.45);
-    background-color: rgba(79, 169, 240, 0.12);
-    color: #a9d3f6;
+    border-color: rgba(110, 170, 215, 0.30);
+    background-color: rgba(110, 170, 215, 0.11);
+    color: #9dc2dc;
 }
 
 .fc_chip i {
-    background-color: rgba(79, 169, 240, 0.24);
+    background-color: rgba(110, 170, 215, 0.20);
 }
 
-/* ========== 暗色：每种字体一个固定颜色（miss / none 仍优先） ========== */
+/* ========== 暗色：低饱和柔和配色，字号保持中性灰，miss / none 仍优先 ========== */
 .fc_chip.fc_c0,
-.fc_lf.fc_c0,
-.fc_size.fc_c0 {
-    color: #a9d3f6;
-    border-color: rgba(79, 169, 240, 0.45);
-    background-color: rgba(79, 169, 240, 0.12);
+.fc_lf.fc_c0 {
+    color: #9dc2dc;
+    border-color: rgba(110, 170, 215, 0.30);
+    background-color: rgba(110, 170, 215, 0.11);
 }
 
-.fc_chip.fc_c0 i {
-    background-color: rgba(79, 169, 240, 0.24);
-}
+.fc_chip.fc_c0 i { background-color: rgba(110, 170, 215, 0.20); }
 
 .fc_chip.fc_c1,
-.fc_lf.fc_c1,
-.fc_size.fc_c1 {
-    color: #9ddcb8;
-    border-color: rgba(80, 200, 140, 0.45);
-    background-color: rgba(80, 200, 140, 0.14);
+.fc_lf.fc_c1 {
+    color: #9dcab0;
+    border-color: rgba(105, 180, 135, 0.30);
+    background-color: rgba(105, 180, 135, 0.11);
 }
 
-.fc_chip.fc_c1 i {
-    background-color: rgba(80, 200, 140, 0.24);
-}
+.fc_chip.fc_c1 i { background-color: rgba(105, 180, 135, 0.20); }
 
 .fc_chip.fc_c2,
-.fc_lf.fc_c2,
-.fc_size.fc_c2 {
-    color: #cbb6f0;
-    border-color: rgba(160, 130, 225, 0.45);
-    background-color: rgba(160, 130, 225, 0.16);
+.fc_lf.fc_c2 {
+    color: #bdb0dc;
+    border-color: rgba(150, 130, 200, 0.30);
+    background-color: rgba(150, 130, 200, 0.11);
 }
 
-.fc_chip.fc_c2 i {
-    background-color: rgba(160, 130, 225, 0.26);
-}
+.fc_chip.fc_c2 i { background-color: rgba(150, 130, 200, 0.20); }
 
 .fc_chip.fc_c3,
-.fc_lf.fc_c3,
-.fc_size.fc_c3 {
-    color: #f2adc8;
-    border-color: rgba(220, 120, 165, 0.45);
-    background-color: rgba(220, 120, 165, 0.16);
+.fc_lf.fc_c3 {
+    color: #d9abc0;
+    border-color: rgba(195, 130, 160, 0.30);
+    background-color: rgba(195, 130, 160, 0.11);
 }
 
-.fc_chip.fc_c3 i {
-    background-color: rgba(220, 120, 165, 0.26);
-}
+.fc_chip.fc_c3 i { background-color: rgba(195, 130, 160, 0.20); }
 
 .fc_chip.fc_c4,
-.fc_lf.fc_c4,
-.fc_size.fc_c4 {
-    color: #9fdcdc;
-    border-color: rgba(80, 190, 195, 0.45);
-    background-color: rgba(80, 190, 195, 0.16);
+.fc_lf.fc_c4 {
+    color: #9ccacb;
+    border-color: rgba(105, 180, 182, 0.30);
+    background-color: rgba(105, 180, 182, 0.11);
 }
 
-.fc_chip.fc_c4 i {
-    background-color: rgba(80, 190, 195, 0.26);
-}
+.fc_chip.fc_c4 i { background-color: rgba(105, 180, 182, 0.20); }
 
 .fc_chip.fc_c5,
-.fc_lf.fc_c5,
-.fc_size.fc_c5 {
-    color: #b6c9d4;
-    border-color: rgba(130, 160, 180, 0.42);
-    background-color: rgba(130, 160, 180, 0.16);
+.fc_lf.fc_c5 {
+    color: #c4b9a8;
+    border-color: rgba(165, 150, 128, 0.30);
+    background-color: rgba(165, 150, 128, 0.11);
 }
 
-.fc_chip.fc_c5 i {
-    background-color: rgba(130, 160, 180, 0.26);
-}
+.fc_chip.fc_c5 i { background-color: rgba(165, 150, 128, 0.20); }
 
 /* 已复制字体提示条里的字体名：与字体检测页该字体的暗色配色一致 */
-.fc_clipbar .fc_clip_name.fc_c0 { color: #a9d3f6; }
-.fc_clipbar .fc_clip_name.fc_c1 { color: #9ddcb8; }
-.fc_clipbar .fc_clip_name.fc_c2 { color: #cbb6f0; }
-.fc_clipbar .fc_clip_name.fc_c3 { color: #f2adc8; }
-.fc_clipbar .fc_clip_name.fc_c4 { color: #9fdcdc; }
-.fc_clipbar .fc_clip_name.fc_c5 { color: #b6c9d4; }
+.fc_clipbar .fc_clip_name.fc_c0 { color: #9dc2dc; }
+.fc_clipbar .fc_clip_name.fc_c1 { color: #9dcab0; }
+.fc_clipbar .fc_clip_name.fc_c2 { color: #bdb0dc; }
+.fc_clipbar .fc_clip_name.fc_c3 { color: #d9abc0; }
+.fc_clipbar .fc_clip_name.fc_c4 { color: #9ccacb; }
+.fc_clipbar .fc_clip_name.fc_c5 { color: #c4b9a8; }
 .fc_clipbar .fc_clip_name.miss { color: #ffb0a8; }
 
 .fc_chip.miss {
@@ -786,16 +768,11 @@ a:visited {
 }
 
 .fc_lf {
-    background-color: rgba(79, 169, 240, 0.16);
-    color: #a9d3f6;
+    background-color: rgba(110, 170, 215, 0.12);
+    color: #9dc2dc;
 }
 
 .fc_lf.miss {
-    background-color: rgba(255, 130, 120, 0.16);
-    color: #ffb0a8;
-}
-
-.fc_size.miss {
     background-color: rgba(255, 130, 120, 0.16);
     color: #ffb0a8;
 }
@@ -866,7 +843,7 @@ a:visited {
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 
-.fc_clipbar > .fa-clone {
+.fc_clipbar > .fa-files-o {
     color: #86b8e0;
 }
 
@@ -887,14 +864,22 @@ a:visited {
 
 .fc_noticebar > .fa {
     color: #86b8e0;
+    background-color: rgba(59, 157, 234, 0.20);
+}
+
+.fc_noticebar.ok > .fa {
+    color: #6fd3ae;
+    background-color: rgba(45, 157, 120, 0.22);
 }
 
 .fc_noticebar.warn > .fa {
     color: #e6b566;
+    background-color: rgba(224, 160, 74, 0.20);
 }
 
 .fc_noticebar.error > .fa {
     color: #ff9c92;
+    background-color: rgba(240, 107, 107, 0.20);
 }
 
 /* ========== 暗色：字体组组头（暖色深色带 + 高对比浅色粗体，与冷灰字体行区分） ========== */

@@ -700,6 +700,16 @@ function doListDropOnItem($t, clientY, forceBefore, forceOutsideGroup) {
     var $box = listDragBox();
     var beforeRects = captureListRects($box);
 
+    // 记录被移动的字体对象：拖进字体组后用于检查 / 处理标签冲突
+    var movedFontObjs = [];
+    if (!srcIsGroup) {
+        var moveIds = (multi && multi.length > 1) ? multi : [srcId];
+        for (var mfi = 0; mfi < moveIds.length; mfi++) {
+            var mf = fontages.index(String(moveIds[mfi]).replace("fid", ""));
+            if (mf) movedFontObjs.push(mf);
+        }
+    }
+
     var movedCount = 1;
     if (multiGroups && multiGroups.length > 1) {
         // 多选的字体组：整批在最外层重排（落在自己身上视为放回原位）
@@ -778,6 +788,11 @@ function doListDropOnItem($t, clientY, forceBefore, forceOutsideGroup) {
     flashListItem($box, d);
     g_dragRefreshed = true;
     listDragEnd();
+
+    // 拖进字体组：按组内已有标签处理标签冲突（不同则询问是否同步）
+    if (movedFontObjs.length && typeof ftHandleGroupTagConflicts === "function") {
+        ftHandleGroupTagConflicts(movedFontObjs);
+    }
 }
 
 var g_listDragBound = false;
@@ -942,6 +957,8 @@ function tagOfChooserLabel($label) {
     else kind = categoryKindOfBarId(bar);
     if (!kind) return null;
     if (kind !== "fv" && !tagGroupById(kind)) return null;
+    // 拖到「全部」= 清除该大类下的标签（变为「无」）
+    if ($label.hasClass("chooser_all")) return { kind: kind, tag: "全部" };
 
     // 用 label 的 for 找对应 input（不依赖相邻关系，避免排序后取错）
     var el = null;
@@ -966,7 +983,7 @@ function clearTagDropChip() {
         clearTimeout(g_tagHoverTimer);
         g_tagHoverTimer = 0;
     }
-    $(".chooser.tag-drop").removeClass("tag-drop");
+    $(".chooser.tag-drop, .chooser_all.tag-drop").removeClass("tag-drop");
     $("#tag_drop_tip").remove();
     g_tagDropChip = null;
 }
@@ -987,21 +1004,26 @@ function tagDropTip($label, text) {
 
 function markTagDropChip($label, d) {
     if (g_tagDropChip && g_tagDropChip[0] === $label[0]) return;
-    $(".chooser.tag-drop").removeClass("tag-drop");
+    $(".chooser.tag-drop, .chooser_all.tag-drop").removeClass("tag-drop");
     $label.addClass("tag-drop");
     g_tagDropChip = $label;
 
     var info = tagOfChooserLabel($label);
     if (!info) return;
 
-    // 已经是当前所在的标签：不再重复「进入」，只更新提示
-    if (d.entered && d.entered.kind === info.kind && d.entered.tag === info.tag) {
-        tagDropTip($label, "松手即可放入「" + info.tag + "」");
-        return;
+    if (info.tag === "全部") {
+        tagDropTip($label, "松手即可清除本栏标签（设为「无」）");
+    } else {
+        // 已经是当前所在的标签：不再重复「进入」，只更新提示
+        if (d.entered && d.entered.kind === info.kind && d.entered.tag === info.tag) {
+            tagDropTip($label, "松手即可放入「" + info.tag + "」");
+            return;
+        }
     }
 
     var tipText;
-    if (d.multiGroups && d.multiGroups.length > 1) {
+    if (info.tag === "全部") tipText = "移出本栏标签 →「无」";
+    else if (d.multiGroups && d.multiGroups.length > 1) {
         tipText = d.multiGroups.length + " 个字体组的 " + collectDropFonts(d).length + " 个字体 →「" + info.tag + "」";
     }
     else if (d.multi && d.multi.length > 1) tipText = d.multi.length + " 个字体 →「" + info.tag + "」";
@@ -1016,6 +1038,7 @@ function markTagDropChip($label, d) {
 }
 
 function flashTagChip(kind, tag) {
+    if (tag === "全部") return;   // 「全部」是清除操作，没有对应标签芯片
     var el = document.getElementById("ltag_" + kind + "_" + tag);
     if (!el) return;
     el.classList.add("tag-pop");
@@ -1074,9 +1097,17 @@ function addTagRecords(fonts, info) {
         }
 
         var prev = (f[field] || []).slice();
-        if (prev.length === 1 && prev[0] === info.tag) continue;  // 已经在这个标签里
+        var next;
+        if (info.tag === "全部") {
+            if (prev.length === 0) continue;   // 已经是无标签
+            next = [];                         // 清除本栏标签 → 「无」
+        } else {
+            // 每个大类只能有一个标签：拖入新标签直接替换原有标签
+            if (prev.length === 1 && prev[0] === info.tag) continue;
+            next = [info.tag];
+        }
         recs.push({ font: f, field: field, prev: prev });
-        f[field] = [info.tag];
+        f[field] = next;
     }
     return recs;
 }
@@ -1089,18 +1120,15 @@ function undoTagRecords(recs) {
     }
 }
 
-// 让某一栏只勾选指定标签，其它栏的筛选状态不动；
-// 但拖到功能栏（非收藏栏）标签时，收藏栏默认回到「全部」（全部勾选），
-// 否则之前只勾了「已收藏」会把刚放入新标签的字体筛掉，看起来像没放进去
+// 只改动目标栏的筛选状态，其它栏（语言 / 厂商 / 功能 / 收藏）保持原样
+// 「全部」= 目标栏所有标签都勾选（含「无」），以便看到清除标签后的字体
 function soloBarTag(kind, tag) {
     var barSel = (kind === "fv") ? "#bar_fav" : ("#" + categoryBarId(kind));
-    $(".input_all").each(function () { this.checked = true; });
+    var isAll = (tag === "全部");
     $(barSel).find(".chooser_input:not(.input_all)").each(function () {
-        this.checked = ($(this).attr("data-tag") === tag);
+        this.checked = isAll || ($(this).attr("data-tag") === tag);
     });
-    if (kind !== "fv") {
-        $("#bar_fav").find(".chooser_input").each(function () { this.checked = true; });
-    }
+    $(barSel).find(".input_all").each(function () { this.checked = isAll; });
 }
 
 // 拖动中的条目从列表里挪开（仍保留渲染，原生拖动不会中断）
@@ -1143,6 +1171,31 @@ function markDraggedOffscreen(d) {
     }
 }
 
+// 记录 / 恢复所有标签栏的筛选状态（含「全部」勾选框）：拖动过程中只在当前悬停栏做临时预览
+function captureDragBarStates() {
+    var all = {};
+    $(".chosebar").each(function () {
+        var id = this.id;
+        if (!id) return;
+        var inp = this.querySelector("input.input_all");
+        all[id] = inp ? !!inp.checked : false;
+    });
+    return { tags: captureBarStates(), all: all };
+}
+
+function restoreDragBarStates(states) {
+    if (!states) return;
+    applyBarStates(states.tags || states);
+    if (states.all) {
+        $(".chosebar").each(function () {
+            var id = this.id;
+            if (!id || !Object.prototype.hasOwnProperty.call(states.all, id)) return;
+            var inp = this.querySelector("input.input_all");
+            if (inp) inp.checked = !!states.all[id];
+        });
+    }
+}
+
 // 悬停标签 → 进入该标签：只切视图，字体还没真正放进去（松手才放）
 function enterTagForDrag(info) {
     var d = g_listDrag;
@@ -1155,8 +1208,10 @@ function enterTagForDrag(info) {
         return;
     }
 
-    // 换目标时先撤掉上一个标签的临时筛选
-    if (!d.savedBarStates) d.savedBarStates = captureBarStates();
+    // 切换悬停目标时先恢复到拖动前的筛选，再只对当前这一栏做临时预览；
+    // 这样拖动路过其它标签栏不会把它们的筛选状态改掉
+    if (!d.savedBarStates) d.savedBarStates = captureDragBarStates();
+    else restoreDragBarStates(d.savedBarStates);
     d.entered = info;
     d.tagApplied = false;
 
@@ -1167,7 +1222,7 @@ function enterTagForDrag(info) {
     if (!inSearchView) getbooList();
     markDraggedOffscreen(d);
 
-    if (g_tagDropChip) tagDropTip(g_tagDropChip, "松手即可放入「" + info.tag + "」（也可拖到具体位置）");
+    if (g_tagDropChip) tagDropTip(g_tagDropChip, info.tag === "全部" ? "松手即可清除本栏标签（设为「无」）" : "松手即可放入「" + info.tag + "」（也可拖到具体位置）");
 }
 
 // 把「进入」的标签真正打到字体上（只做一次）
@@ -1192,6 +1247,7 @@ function rememberTagName(field, name) {
 
     if (g.tags.indexOf(name) === -1) {
         g.tags.push(name);
+        if (typeof ftOrderTagLast === "function") ftOrderTagLast(g, name);   // 新标签固定排在最后
         changed = true;
     }
     return changed;
@@ -1202,33 +1258,7 @@ function rememberTagName(field, name) {
 function hiddenTagsOf(bar) {
     var g = tagGroupById(bar);
     if (g) return g.hidden;
-    if (!g_settings.hiddenTags || typeof g_settings.hiddenTags !== "object") {
-        g_settings.hiddenTags = { lang: [], user: [] };
-    }
-    var key = bar === "la" ? "lang" : "user";
-    if (!$.isArray(g_settings.hiddenTags[key])) g_settings.hiddenTags[key] = [];
-    return g_settings.hiddenTags[key];
-}
-
-// 把大类里的顺序 / 白名单 / 隐藏同步回老字段，保证旧版本或旧代码读到的是最新数据
-function syncLegacyTagSettings() {
-    ensureTagGroups();
-    var la = tagGroupById("la");
-    var us = tagGroupById("us");
-    if (la) {
-        g_settings.langTags = la.tags.slice();
-        g_settings.langOrder = la.order.slice();
-    }
-    if (us) {
-        g_settings.customTags = us.tags.filter(function (t) {
-            return t !== "已收藏" && t !== "未收藏";
-        });
-        g_settings.userOrder = us.order.slice();
-    }
-    g_settings.hiddenTags = {
-        lang: la ? la.hidden.slice() : [],
-        user: us ? us.hidden.slice() : []
-    };
+    return [];
 }
 
 // 移入之后，原来那个标签可能一个字体都不剩了，仍然把它留在标签栏里
@@ -1252,7 +1282,7 @@ function saveEnteredTag(d, info) {
     var changed = false;
     // 收藏栏的「已收藏 / 未收藏」不是标签，不需要记进标签列表
     if (info.kind !== "fv") {
-        changed = rememberTagName(tagFieldOfBar(info.kind), info.tag);
+        if (info.tag !== "全部") changed = rememberTagName(tagFieldOfBar(info.kind), info.tag);
         if (changed) saveSettings();
     }
 
@@ -1261,10 +1291,7 @@ function saveEnteredTag(d, info) {
     // 拖到「收藏 / 未收藏」：星标和收藏样式要跟着模型一起变
     if (info.kind === "fv") syncFavoriteMarks();
 
-    // 正常的移入 / 标记结果界面已直接反映，不再弹提示；只有拖到原本就有的标签上才给一句说明
-    if (!(d.addedTags && d.addedTags.length)) {
-        showToast("这些字体已经在「" + info.tag + "」里了", "warn");
-    }
+    // 移入 / 标记结果界面已直接反映（包括字体已在目标标签里），不再弹任何提示
     return changed;
 }
 
@@ -1303,7 +1330,7 @@ function finishDragVisuals() {
     clearTagDropChip();
 }
 
-// 悬停标签后直接在标签上松手：落地 + 切到该标签视图
+// 悬停标签后直接在标签上松手：落地标签，并恢复拖动前的标签筛选状态
 function commitTagDrop(d, info) {
     if (!d || !info) return;
     if (!(d.entered && d.entered.kind === info.kind && d.entered.tag === info.tag)) {
@@ -1316,7 +1343,11 @@ function commitTagDrop(d, info) {
 
     // 先收掉临时样式，再只刷新一次，避免连续布局/滚动造成「抽搐」
     finishDragVisuals();
-    soloBarTag(info.kind, info.tag);
+    // 松手后所有标签栏恢复成拖动前的筛选状态（悬停时的临时预览不留下），界面保持原样
+    if (d.savedBarStates) {
+        restoreDragBarStates(d.savedBarStates);
+        d.savedBarStates = null;
+    }
     g_scrollSuppress = true;   // 不要用标签记忆的位置，落位后统一定位
     if (barChanged) reloadChooserBar(true);   // 内部已经含一次 getbooList
     else getbooList();
@@ -1346,7 +1377,7 @@ function rollbackListDrag(d) {
     d.entered = null;
 
     if (d.savedBarStates) {
-        applyBarStates(d.savedBarStates);
+        restoreDragBarStates(d.savedBarStates);
         d.savedBarStates = null;
         dirty = true;
     }
@@ -1365,6 +1396,11 @@ function commitDragInside() {
     if (d.entered) {
         finalizeEnteredTag(d);
         finishDragVisuals();
+        // 同样恢复拖动前的标签筛选状态，只保留标签写入结果
+        if (d.savedBarStates) {
+            restoreDragBarStates(d.savedBarStates);
+            d.savedBarStates = null;
+        }
         g_scrollSuppress = true;
         getbooList();
         g_scrollSuppress = false;
@@ -1377,7 +1413,7 @@ function commitDragInside() {
     listDragEnd();
 }
 function bindTagDropZone() {
-    var SEL = ".bottom_bar label.chooser:not(.chooser_all)";
+    var SEL = ".bottom_bar label.chooser, .bottom_bar label.chooser_all";
 
     $(document).on("dragover.tagdrop", SEL, function (e) {
         var d = g_listDrag;
@@ -1419,7 +1455,7 @@ function bindTagDropZone() {
     $(document).on("dragover.tagdropclear", function (e) {
         if (!g_tagDropChip) return;
         var t = e.target;
-        if (t && $(t).closest("label.chooser").length) return;
+        if (t && $(t).closest("label.chooser, label.chooser_all").length) return;
         clearTagDropChip();
     });
 }
@@ -1433,7 +1469,7 @@ function bindDragWatch() {
         var oe = e.originalEvent;
         if (oe && typeof oe.clientX === "number" && oe.clientX >= 0) g_dragLastX = oe.clientX;
         if (oe && typeof oe.clientY === "number" && oe.clientY >= 0) g_dragLastY = oe.clientY;
-        if (oe.dataTransfer && !$(e.target).closest("label.chooser").length) {
+        if (oe.dataTransfer && !$(e.target).closest("label.chooser, label.chooser_all").length) {
             oe.dataTransfer.dropEffect = "move";
         }
     });

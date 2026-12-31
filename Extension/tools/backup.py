@@ -2,15 +2,20 @@
 """漫嵌 全量备份 / 恢复工具（只依赖标准库 zipfile）
 
 用法：
-  python tools/backup.py --export <zip> --config <configDir> --fonts <fontsDir> --history <historyDir>
-  python tools/backup.py --import <zip> --config <configDir> --fonts <fontsDir> --history <historyDir>
+  python tools/backup.py --export <zip> --config <configDir> --fonts <fontsDir>
+  python tools/backup.py --import <zip> --config <configDir> --fonts <fontsDir>
 
 备份内容（zip 内路径）：
-  manifest.json    备份元信息（时间 / 数量）
-  settings.json    设置（主题 / 语言 / 标签 / OCR 生成图层字体 / 修补参数 / 面板尺寸…）
-  fontages.json    旧版字体列表缓存（存在则带）
-  Fonts/...        Fonts 字体库（字体文件 + Fonts.json / 组名.json；跳过 .removed 回收站）
-  History/...      OCR 识别历史（*.json）
+  settings.json       设置（主题 / 语言 / 标签 / OCR 生成图层字体 / 修补参数 / 面板尺寸…）
+                      并内嵌 _backup 元信息（app / kind / version / exportedAt / fonts），不再单独生成 manifest.json
+  Fonts/...           Fonts 字体库（字体文件 + Fonts.json；跳过 .removed 回收站）
+
+不再导出 fontages.json（与 Fonts/Fonts.json 重复，字体顺序/分组/标签/收藏以 Fonts/Fonts.json 为准）；
+导入仍兼容旧备份里的 fontages.json 与 manifest.json（manifest.json 忽略，_backup 导入时剥离）；
+旧备份里的 font-name-db.json 会被忽略。
+
+导入为覆盖合并模式：覆盖同名文件并合入新增文件，不删除目标里备份之后新增的字体。
+旧备份 zip 中可能存在的识别历史条目会被忽略，不影响导入。
 
 结果以 JSON 打印到 stdout：{"ok": true, ...} / {"ok": false, "error": "..."}
 """
@@ -20,6 +25,15 @@ import os
 import sys
 import time
 import zipfile
+
+EXPORT_CONFIG_FILES = ("settings.json",)
+# 导入兼容旧版备份：fontages.json / manifest.json 仍允许出现
+IMPORT_CONFIG_FILES = ("settings.json", "fontages.json")
+FONT_EXTS = (".ttf", ".otf", ".ttc", ".otc")
+
+
+def _is_font_file(rel):
+    return str(rel or "").lower().endswith(FONT_EXTS)
 
 
 def _walk(base, skip_dirs=()):
@@ -35,37 +49,46 @@ def _walk(base, skip_dirs=()):
     return out
 
 
-def do_export(zip_path, config_dir, fonts_dir, history_dir):
+def do_export(zip_path, config_dir, fonts_dir, history_dir=""):
     if not zip_path:
         return {"ok": False, "error": "缺少导出路径"}
     out_dir = os.path.dirname(os.path.abspath(zip_path))
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
     fonts = _walk(fonts_dir, skip_dirs=(".removed", "__pycache__"))
-    hist = [(p, r) for (p, r) in _walk(history_dir, skip_dirs=("__pycache__",)) if r.lower().endswith(".json")]
+    font_file_count = sum(1 for _full, rel in fonts if _is_font_file(rel))
     tmp = zip_path + ".tmp"
     has_settings = False
+    # 备份元信息合并进 settings.json 的 _backup 字段，导入时剥离，不影响运行期设置
+    backup_meta = {
+        "app": "manqian",
+        "kind": "backup",
+        "version": 1,
+        "exportedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "fonts": font_file_count,
+    }
+    settings_obj = {}
+    if config_dir:
+        sp = os.path.join(config_dir, "settings.json")
+        if os.path.isfile(sp):
+            try:
+                with open(sp, "r", encoding="utf-8-sig") as f:
+                    parsed = json.load(f)
+                if isinstance(parsed, dict):
+                    settings_obj = parsed
+            except Exception:
+                settings_obj = {}
+    settings_obj["_backup"] = backup_meta
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
-            manifest = {
-                "app": "manqian",
-                "kind": "backup",
-                "version": 1,
-                "exportedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "fonts": len(fonts),
-                "history": len(hist),
-            }
-            z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-            for name in ("settings.json", "fontages.json"):
+            z.writestr("settings.json", json.dumps(settings_obj, ensure_ascii=False, indent=2))
+            has_settings = True
+            for name in EXPORT_CONFIG_FILES[1:]:
                 p = os.path.join(config_dir or "", name)
                 if config_dir and os.path.isfile(p):
                     z.write(p, name)
-                    if name == "settings.json":
-                        has_settings = True
             for full, rel in fonts:
                 z.write(full, "Fonts/" + rel)
-            for full, rel in hist:
-                z.write(full, "History/" + rel)
         if os.path.exists(zip_path):
             os.remove(zip_path)
         os.replace(tmp, zip_path)
@@ -80,8 +103,7 @@ def do_export(zip_path, config_dir, fonts_dir, history_dir):
         "ok": True,
         "zip": zip_path,
         "settings": has_settings,
-        "fonts": len(fonts),
-        "history": len(hist),
+        "fonts": font_file_count,
         "size": os.path.getsize(zip_path),
     }
 
@@ -106,10 +128,10 @@ def _write_bytes(dst, data):
     os.replace(tmp, dst)
 
 
-def do_import(zip_path, config_dir, fonts_dir, history_dir):
+def do_import(zip_path, config_dir, fonts_dir, history_dir=""):
     if not zip_path or not os.path.isfile(zip_path):
         return {"ok": False, "error": "找不到备份文件"}
-    counts = {"fonts": 0, "history": 0, "settings": False}
+    counts = {"fonts": 0, "settings": False}
     try:
         with zipfile.ZipFile(zip_path, "r") as z:
             for info in z.infolist():
@@ -119,28 +141,30 @@ def do_import(zip_path, config_dir, fonts_dir, history_dir):
                 if not rel:
                     continue
                 data = z.read(info)
-                if rel in ("settings.json", "fontages.json"):
+                if rel in IMPORT_CONFIG_FILES:
                     if not config_dir:
                         continue
-                    _write_bytes(os.path.join(config_dir, rel), data)
                     if rel == "settings.json":
+                        # 剥离新备份内嵌的 _backup 元信息，写回纯设置
+                        try:
+                            obj = json.loads(data.decode("utf-8-sig"))
+                            if isinstance(obj, dict) and "_backup" in obj:
+                                obj.pop("_backup", None)
+                                data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+                        except Exception:
+                            pass
                         counts["settings"] = True
+                    _write_bytes(os.path.join(config_dir, rel), data)
                 elif rel.startswith("Fonts/"):
                     if not fonts_dir:
                         continue
                     sub = rel[len("Fonts/"):]
                     dst = os.path.join(fonts_dir, sub.replace("/", os.sep))
                     _write_bytes(dst, data)
-                    counts["fonts"] += 1
-                elif rel.startswith("History/"):
-                    if not history_dir:
-                        continue
-                    sub = rel[len("History/"):]
-                    if not sub.lower().endswith(".json"):
-                        continue
-                    dst = os.path.join(history_dir, sub.replace("/", os.sep))
-                    _write_bytes(dst, data)
-                    counts["history"] += 1
+                    # 「字体 N 个文件」只统计真正的字体文件，不把 Fonts.json 等元数据算进去
+                    if _is_font_file(sub):
+                        counts["fonts"] += 1
+                # 旧备份里的识别历史条目直接忽略
     except Exception as e:
         return {"ok": False, "error": str(e)}
     counts["ok"] = True
@@ -148,12 +172,12 @@ def do_import(zip_path, config_dir, fonts_dir, history_dir):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="漫嵌 全量备份 / 恢复（设置 + Fonts 字体库 + OCR 历史）")
+    ap = argparse.ArgumentParser(description="漫嵌 全量备份 / 恢复（设置 + Fonts 字体库）")
     ap.add_argument("--export", default="", help="导出到指定 zip 路径")
     ap.add_argument("--import", dest="imp", default="", help="从指定 zip 备份恢复")
     ap.add_argument("--config", default="", help="设置目录（<插件目录>/data）")
     ap.add_argument("--fonts", default="", help="Fonts 字体库目录")
-    ap.add_argument("--history", default="", help="History 识别历史目录")
+    ap.add_argument("--history", default="", help=argparse.SUPPRESS)  # 旧参数兼容，已忽略
     args = ap.parse_args()
     try:
         if args.export:

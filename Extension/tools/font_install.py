@@ -69,6 +69,94 @@ def read_installed():
     return names, files
 
 
+def _font_display_name(entry, file_name):
+    """用于注册表数值名称的完整字体名（含 Bold/Light/Thin 等字重，不能用家族名）。"""
+    e = entry or {}
+    for key in ("displayName", "name", "fullName", "postScriptName"):
+        v = str(e.get(key) or "").strip()
+        if v:
+            return v
+    base = os.path.splitext(os.path.basename(str(file_name or "")))[0]
+    return base
+
+
+def _reg_value_name(entry, file_path):
+    """该字重写入 HKCU Fonts 的数值名称：完整字体名 + (TrueType)/(OpenType)。"""
+    return _font_display_name(entry, file_path) + _reg_suffix(file_path)
+
+
+def _entry_installed(file_name, names, installed_files, installed_names):
+    """判断一个字体条目是否已安装。
+
+    - 文件名已在注册表值指向的文件集合里 → 已安装；
+    - 或 names 中的完整显示名 / PostScript 名（含字重）命中已安装名称 → 已安装。
+    注意：不能仅凭不带字重的家族名判「已安装」，否则同族其它字重会被永久跳过。
+    """
+    fn = str(file_name or "").strip().lower()
+    if fn and fn in installed_files:
+        return True
+    for nm in (names or []):
+        k = str(nm or "").strip().lower()
+        if k and k in installed_names:
+            return True
+    return False
+
+
+def _norm_path_cmp(p):
+    try:
+        return os.path.normcase(os.path.realpath(str(p or "")))
+    except Exception:
+        return os.path.normcase(os.path.abspath(str(p or "")))
+
+
+def _normalize_user_reg_entry(reg_name, dest, file_name):
+    """修正旧版本按家族名写入的注册表值名（同族字重共用同名会互相覆盖）。
+
+    只处理指向当前用户字体目录里该文件的 HKCU 值：如果目标数值名称还不存在，
+    就把指向同一文件、但名称与完整字体名不一致的旧值改名过来。
+    """
+    try:
+        if winreg is None or not dest or not os.path.isfile(dest):
+            return False
+        want = str(reg_name or "").strip()
+        if not want:
+            return False
+        dest_cmp = _norm_path_cmp(dest)
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _REG_FONTS, 0,
+                            winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+            have_want = False
+            try:
+                cur, _t = winreg.QueryValueEx(key, want)
+                if _norm_path_cmp(cur) == dest_cmp:
+                    have_want = True
+            except OSError:
+                pass
+            if have_want:
+                return False
+            same_file_names = []
+            i = 0
+            while True:
+                try:
+                    name, val, _typ = winreg.EnumValue(key, i)
+                except OSError:
+                    break
+                i += 1
+                try:
+                    if _norm_path_cmp(val) == dest_cmp:
+                        same_file_names.append(name)
+                except Exception:
+                    pass
+            for old_name in same_file_names:
+                try:
+                    winreg.DeleteValue(key, old_name)
+                except Exception:
+                    pass
+            winreg.SetValueEx(key, want, 0, winreg.REG_SZ, dest)
+            return True
+    except Exception:
+        return False
+
+
 def notify_font_change(paths):
     """刷新字体：AddFontResourceW 注册已安装字体文件，再广播 WM_FONTCHANGE。"""
     try:
@@ -119,37 +207,51 @@ def install_from_payload(payload_path):
     installed_names, installed_files = read_installed()
     user_dir = _user_font_dir()
     added_paths = []
+    # 预处理每条条目的完整字体名 / 目标路径 / 注册表数值名。
+    # 第一遍先修正「已存在文件但旧版注册表值名是家族名」的记录，再重读注册表做判重：
+    # 否则旧家族名会误命中同族 Regular 字重的显示名（如「文渊圆体」）导致漏装。
+    plans = []
+    mutated_reg = False
     for entry in entries:
-        file_path = str((entry or {}).get("filePath") or "")
-        file_name = str((entry or {}).get("fileName") or "") or os.path.basename(file_path)
+        entry = entry or {}
+        file_path = str(entry.get("filePath") or "")
+        file_name = str(entry.get("fileName") or "") or os.path.basename(file_path)
+        reg_name = _reg_value_name(entry, file_path or file_name)
+        dest = os.path.join(user_dir, file_name) if file_name else ""
+        plans.append((entry, file_path, file_name, reg_name, dest))
         try:
-            is_installed = bool(file_name and file_name.lower() in installed_files)
-            if not is_installed:
-                for nm in ((entry or {}).get("names") or []):
-                    k = str(nm or "").strip().lower()
-                    if k and k in installed_names:
-                        is_installed = True
-                        break
+            if file_name and os.path.isfile(dest):
+                if _normalize_user_reg_entry(reg_name, dest, file_name):
+                    mutated_reg = True
+        except Exception:
+            pass
+    if mutated_reg:
+        installed_names, installed_files = read_installed()
+    for entry, file_path, file_name, reg_name, dest in plans:
+        try:
+            is_installed = _entry_installed(file_name, (entry.get("names") or []), installed_files, installed_names)
             if is_installed:
                 out["already"] += 1
                 continue
             if not file_path or not os.path.isfile(file_path):
                 raise RuntimeError("源文件不存在")
             os.makedirs(user_dir, exist_ok=True)
-            dest = os.path.join(user_dir, file_name)
             try:
                 shutil.copy2(file_path, dest)
             except Exception:
                 shutil.copyfile(file_path, dest)
-            family = str((entry or {}).get("family") or "").strip()
-            reg_name = (family if family else file_name) + _reg_suffix(file_path)
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _REG_FONTS) as key:
                 winreg.SetValueEx(key, reg_name, 0, winreg.REG_SZ, dest)
             out["added"].append(file_name)
             added_paths.append(dest)
             installed_files.add(file_name.lower())
-            if family:
-                installed_names.add(family.lower())
+            base_name = _FONT_SUFFIX_RE.sub("", reg_name).strip().lower()
+            if base_name:
+                installed_names.add(base_name)
+            for nm in (entry.get("names") or []):
+                k = str(nm or "").strip().lower()
+                if k:
+                    installed_names.add(k)
         except Exception as ex:
             out["failed"].append({"file": file_name, "error": str(ex)})
     if added_paths:

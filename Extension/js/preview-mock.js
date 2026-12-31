@@ -26,12 +26,6 @@
         return String(p === undefined || p === null ? "" : p).replace(/\\/g, "/").replace(/\/+$/, "");
     }
 
-    // ---------- 字体列表：预览环境没有真实 Photoshop，所以不伪造任何字体 ----------
-    // 只返回空列表，界面结构与交互仍然可以预览；真实字体请以 Photoshop 里的面板为准。
-    function sampleFontList() {
-        return { list: [] };
-    }
-
     // ---------- cep.fs ----------
     window.cep = {
         fs: {
@@ -86,9 +80,7 @@
             var s = String(script || "");
             var result = "0";
             try {
-                if (/getFontsJson\s*\(/.test(s)) {
-                    result = JSON.stringify(sampleFontList());
-                } else if (/getTextLayersJson\s*\(/.test(s)) {
+                if (/getTextLayersJson\s*\(/.test(s)) {
                     result = reply(demoTextLayers());
                 } else if (/ps_checkDocTextLayers\s*\(/.test(s)) {
                     // 与 jsx_main.jsx 的返回结构保持一致，预览模式下允许进入字体检测页
@@ -129,5 +121,5 @@
     };
 
     window.__FT_PREVIEW__ = true;
-    console.log("[漫嵌] 预览模式：已启用 CEP 模拟环境（数据保存在 localStorage）");
+    ftDebug("[漫嵌] 预览模式：已启用 CEP 模拟环境（数据保存在 localStorage）");
 })();

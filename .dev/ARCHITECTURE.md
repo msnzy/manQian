@@ -15,10 +15,10 @@
                 │ Node http（127.0.0.1 + X-MF-Token）                                          │ 浏览器打开报告页
                 ▼                              ▼                               ▼
        OCR / 字体识别服务             字体报告服务（按需）               LaMa 修补服务
-       ocr/ocr_server.py              ocr/report_server.py             repair/repair_server.py
+       model/ocr/ocr_server.py              model/ocr/report_server.py             model/repair/repair_server.py
        FastAPI + uvicorn              http.server + report_core.py     FastAPI + uvicorn
-       ocr/models/PP-OCRv6*           data_root()/font-reports/        repair/lama-manga.safetensors
-       ocr/yuzumarker-fontdetection   （退出后自动释放端口/内存）         CPU torch 推理
+       model/ocr/models/PP-OCRv6*           data_root()/font-reports/        model/repair/lama-manga.safetensors
+       model/ocr/yuzumarker-fontdetection   （退出后自动释放端口/内存）         CPU torch 推理
        全部由 runtime/python 启动（PYTHONHOME=runtime/python，强制离线）
 ```
 
@@ -38,14 +38,14 @@
 
 ## 3. 安全边界
 
-- 所有 FastAPI 服务通过 `ocr/service_guard.py` 的 `add_auth_middleware` 校验 `X-MF-Token`（常量时间比较）并拒绝带有非本机同源 `Origin` 的请求；
-- `ocr/report_server.py`（http.server）：面板请求带 `X-MF-Token`；浏览器首次打开 `/font-report/<rid>?token=...` 校验后种下 `mf_token` Cookie（`Path=/; SameSite=Strict; HttpOnly`），页面内 `/state`、`/closed`、`/input.jpg`、`/font-sample/*` 均需通过 Header / Query / Cookie 三选一校验，并校验同源 Origin；面板调用 `/select`、`/health` 时带 Header；
+- 所有 FastAPI 服务通过 `model/ocr/service_guard.py` 的 `add_auth_middleware` 校验 `X-MF-Token`（常量时间比较）并拒绝带有非本机同源 `Origin` 的请求；
+- `model/ocr/report_server.py`（http.server）：面板请求带 `X-MF-Token`；浏览器首次打开 `/font-report/<rid>?token=...` 校验后种下 `mf_token` Cookie（`Path=/; SameSite=Strict; HttpOnly`），页面内 `/state`、`/closed`、`/input.jpg`、`/font-sample/*` 均需通过 Header / Query / Cookie 三选一校验，并校验同源 Origin；面板调用 `/select`、`/health` 时带 Header；
 - 文件路径白名单（`service_guard.is_allowed_path`）：OCR 的 `image_path`、修补的 `image_path`/`mask_path` 只允许位于 `FONTAGS_DATA_DIR` 或系统临时目录内（`realpath` + `commonpath` 防目录穿越）；修补的 `output_path` 同样受限且必须以 `.png` 结尾；
 - 字体助手 `tools/font_install.py` 只读写当前用户字体目录与 HKCU，不调用 PowerShell；清理模式只删除用户字体目录内、由缓存记录的文件。
 
-## 4. OCR 与字体识别服务（ocr/ocr_server.py）
+## 4. OCR 与字体识别服务（model/ocr/ocr_server.py）
 
-- 离线模型解析：`_resolve_model_dir(name)` 优先 `<ext>/ocr/models/<name>`，其次 `FONTAGS_OCR_MODELS` / 旧 `%APPDATA%/mang/models` 只读回退；`ensure_model(target)` 只做本地 `config.json + model.safetensors` 校验，缺失直接报错，不再联网下载。
+- 离线模型解析：`_resolve_model_dir(name)` 优先 `<ext>/model/ocr/models/<name>`，其次 `FONTAGS_OCR_MODELS` / 旧 `%APPDATA%/mang/models` 只读回退；`ensure_model(target)` 只做本地 `config.json + model.safetensors` 校验，缺失直接报错，不再联网下载。
 - 接口：
   - `GET /health`：`service=manqian-ocr`、`ready/loading/error/font_ready/memory` 等；
   - `POST /ocr`：`{"clipboard":true,"max_side":1800}` 或 `{"image_path":...}`；`max_side` 解析失败回退 1800，范围夹紧 `[64, 4096]`；非对象请求体返回 400；模型首次加载失败时返回 503 + `ENGINE_ERROR` 具体原因；
@@ -53,15 +53,15 @@
 - 报告路由仅由 `report_server.py` 提供；`ocr_server.py` 不再保留重复的 `/font-report/*`、`/font-sample/*` 路由。
 - 推理线程与空闲释放：`ENGINE_LOCK` 串行化单次推理；`_release_idle_models` 在无活动请求且超过 `OCR_IDLE_UNLOAD_SEC` 时释放 OCR / Yuzu 模型并收缩工作集。
 
-## 5. 字体报告服务（ocr/report_server.py + ocr/report_core.py）
+## 5. 字体报告服务（model/ocr/report_server.py + model/ocr/report_core.py）
 
 - `report_core.py` 只依赖标准库（不含 numpy / cv2 / PIL / torch），负责报告读写、过期清理、HTML 渲染与样例图路径，被 OCR 服务与报告服务共同引用，避免报告服务启动时加载重依赖。
 - 报告 HTML 对文本、字体名、路径均做 `html.escape`；`load_report_from_disk` / `save_report_to_disk` 对 rid 做 `^[A-Za-z0-9_-]{4,64}$` 校验，防止路径穿越；缺失报告页也会转义 rid。
 - 单标签页切换：`/select?rid=...` 更新当前 rid；注入脚本轮询 `/state`，rid 变化时在同一标签页 `location.replace('/font-report/...')`。
 
-## 6. LaMa 修补服务（repair/repair_server.py）
+## 6. LaMa 修补服务（model/repair/repair_server.py）
 
-- 模型 `repair/lama-manga.safetensors` 与 `config.json` 同目录；自实现 Big-LaMa `FFCResNetGenerator`；`POST /repair` 接收原图与 mask 路径（可选 `origin: [x,y]` = 图像左上角在文档中的坐标），按 `ctx / max_side / dilate_px / feather_px`（均带范围夹紧）推理，只把 mask 区域写入结果 RGBA PNG；返回的 `paste_rect` / `window` 已按 origin 换算回文档坐标；默认输出到临时目录 `fonttags-repair`，若传 `output_path` 则必须位于允许目录且为 `.png`。
+- 模型 `model/repair/lama-manga.safetensors` 与 `config.json` 同目录；自实现 Big-LaMa `FFCResNetGenerator`；`POST /repair` 接收原图与 mask 路径（可选 `origin: [x,y]` = 图像左上角在文档中的坐标），按 `ctx / max_side / dilate_px / feather_px`（均带范围夹紧）推理，只把 mask 区域写入结果 RGBA PNG；返回的 `paste_rect` / `window` 已按 origin 换算回文档坐标；默认输出到临时目录 `fonttags-repair`，若传 `output_path` 则必须位于允许目录且为 `.png`。
 - 修补参数面板（page6）：上下文 `ctx`（0~1024）/ 膨胀 `dilate`（0~8）/ 羽化 `feather`（0~4）/ 推理最大边 `max_side`（128~4096）/ 推理设备 `device`（auto|cpu|gpu），持久化在 `g_settings.repairParams`（`repair.js repairParamsGet/SyncUI`，滑块 + 预设「默认/快速/精细」+ 恢复默认）；每次 /repair 请求带上这些参数，重新修补（regen）时 ctx/dilate/feather 仍用参数变体、`max_side` 与 `device` 用面板值。
 - PyTorch 双构建：默认启用 CUDA 版 torch 2.14.1+cu130（`runtime/python/.../site-packages`），CPU 版 torch 2.15.0+cpu 保留在 `runtime/torch-cpu/`；`tools/switch_torch.py --status/--to cpu|--to cuda` 负责整组切换（torch/torchvision/dist-info 一起搬家）。GPU 加载后做一次 64×64 小图预热（首次 CUDA 前向要编译 kernel，约 9s→预热后每次约 1s）。
 - 推理设备：`repair_server.py _device_info()` 按 `torch.cuda.is_available()` 选 cuda/cpu（GPU 不可用时自动回退 CPU）；`load_model(pref)` 把模型 `.to(device)`，`run_lama_on_window` 把输入搬到设备并 `.cpu()` 取回，显存不足时报错提示调小「最大边」或改 CPU；请求里的 `device` 与已加载设备不一致时在本次请求内重载模型；`/health` 与 `/repair` 响应带 `device / device_name / cuda_available / device_pref / torch_version / torch_cuda`，面板据此显示「当前：GPU · 型号」或「CPU · 内置运行时为 CPU 版 PyTorch」。
@@ -75,7 +75,7 @@
 - `main.js: getFontsFolderPath()` 按顺序解析：`FONTAGS_FONTS_DIR`（调试/自定义覆盖）→ `<程序根>/../Fonts`（工作区 `漫嵌/Fonts`、安装后 `extensions\漫嵌\Fonts`）→ `<程序根>/Fonts`（兼容旧安装）；`font-folder.js` 的 `fontInstallToolInfo()` 优先用 `ftProgramRoot()`、包装扩展目录及相关候选（含 `parentDir/Extension`）定位 `tools/font_install.py` 与 `runtime/python`。
 - **Fonts-only 原则与提醒设计**：定位字体、字体检测、当前文档字体、OCR 图层字体全部只从 `Fonts/` 扫描得到的 `fontages` 取字体，不会读取 Photoshop/系统字体列表来补全；系统已安装但不在 Fonts 的字体视为不可用。实现方式：
   1. 设置页新增「字体库」卡片：显示当前字体数量与路径，提供「安装字体」（隐藏 `<input type=file multiple accept=ttf/otf/ttc/otc>` → 复用 `ftImportDroppedFontFiles` 复制到 Fonts 并重扫/自动安装系统）与「打开文件夹」（`openFolderWithDefaultManager(getFontsFolderPath(), false)`）；文案明确“系统已安装但不在 Fonts 里的字体不会被识别”。
-  2. 定位字体失败（`ui.js locateCurrentFont/locateMultipleCurrentFonts`）、字体检测页缺失胶囊/定位（`fontcheck-ui.js`）、当前文档字体筛选无匹配/部分缺失（`main.js prepareDocFontFilter/applyDocFontFilterPrepared`）均输出包含 Fonts 字体库 / 系统已安装也需放入 Fonts 的提示；字体检测页在有字体不在字体库时渲染 `.fc_lib_hint` 提醒条及「打开字体库」按钮（跳转设置页并定位/闪烁 `#font_lib_card`）。
+  2. 定位字体失败（`ui.js locateCurrentFont/locateMultipleCurrentFonts`）、当前文档字体筛选无匹配/部分缺失（`main.js prepareDocFontFilter/applyDocFontFilterPrepared`）均输出包含 Fonts 字体库 / 系统已安装也需放入 Fonts 的提示；字体检测页不显示 Fonts 库横幅提醒，多字体图层定位时优先定位已安装/已收录字体并只提示未安装的字体（`fontcheck-ui.js fcLocateLayerFonts`），OCR 生成文字组的路径标注在检测结果中隐藏（`fcDisplayPath`）。
   3. 设置页「OCR 图层字体」原「文字图层默认字体」改名并重做 UI：卡片（Aa 徽章 + 当前字体/说明 + 箭头）+ 内联面板（搜索框支持字体名/PostScript/拼音首字母、分组列表、自动优先当前选中字体、选中勾、空态引导「安装字体/放入 Fonts」、底部数量与「管理字体库」按钮）；字体名称节点加 `ocrgf_user` 类，i18n 跳过简繁转换，自动选项的界面文案照常转换。
   4. 原设置页「操作提示」区块与 `.ft_help_hint` 样式已删除。
 - 顶层包装清单：CEP 只扫描 `extensions\<目录>\CSXS\manifest.xml`，因此 `漫嵌/CSXS/manifest.xml`（隐藏）已随目录提供，MainPath / ScriptPath / Icons 指向 `./Extension/...`。
@@ -97,7 +97,7 @@
   - `node_modules/pinyin`（2.11.2，含 object-assign / commander / keypress）：`js/search-ui.js` 在 CEP Node 环境直接 `require("pinyin")` 提供拼音首字母（含多音字组合），不再内置纯 JS 字表；`package.json` 记录依赖；
   - `js/font-folder.js`：字体扫描、安装、`importFontFiles` / `removeFontFiles`（`.removed` 回收）及离线语言识别；
 - 脚本模块划分（均加载于 main.js 之前，通过全局函数/变量协作，无构建步骤）：
-  - `js/fontcheck-ui.js`：字体检测页，含按需启动的活动文档轮询 `startFontCheckDocPoll()`；
+  - `js/fontcheck-ui.js`：字体检测页（打开时检测一次，之后点「重新检测」手动刷新，不再后台轮询）；
   - `js/ocr-ui.js`：OCR 页与 OCR 服务调用，含按需启动的图层存活轮询 `startOcrLayerPoll()` 与 OCR 按钮悬停预热；
   - `js/search-ui.js`：拼音/假名搜索、数量汇总、组徽章与匹配高亮；
   - `js/settings-ui.js`：设置页标题同步、输入清洗、IME 组合状态、标签栏显隐、OCR 图层字体选择器、帮助/更新日志弹层；
@@ -123,7 +123,7 @@
 
 - `tests/test_core.py`：纯 Python 单元测试（`unittest`），用内置运行时执行；包含项目结构（`Extension/` + 外层 `Fonts/`，无旧 `ManQian/`）、`node_modules/pinyin`、字体拖入/删除接线与安装脚本（`漫嵌\Extension`、`漫嵌\Fonts`、顶层包装清单、隐藏 CSXS）检查；并校验 `.dev/tests/` 三张测试素材存在、冒烟测试引用 `测试.webp/测试.jpg/测试.psd` 且不生成合成字体图片；
 - `tests/js_logic_test.html`：无头 Chrome/Edge 加载，检查 `Extension/js/` 下所有面板 JS 语法，使用同步 XHR 迷你 CommonJS 加载器实测 `Extension/node_modules/pinyin` 的首字母/多音字结果，执行 `local-service.js` 令牌/运行时选择、简繁语言识别与关键改动防回归断言（含 `ftProgramRoot`、拖入/移出、顶层包装清单、设置页字体库/OCR 字体选择器、空库引导、服务环境不写 pycache）；
-- `tests/smoke_services.py`：实际以动态端口启动 `Extension/ocr` 与 `Extension/repair` 三个服务，测试鉴权 401、非对象请求 400、路径白名单 400、OCR 识别、报告 Cookie、修补输出；测试素材统一直接取自 `.dev/tests/测试.jpg / 测试.webp / 测试.psd`（复制/裁剪到允许的临时数据目录；OCR 用 测试.webp，修补用 测试.jpg 中心裁剪，测试.psd 留给 Photoshop 手工验证）；`wait_ready` 对服务刚启动时的连接拒绝会重试；
+- `tests/smoke_services.py`：实际以动态端口启动 `Extension/model/ocr` 与 `Extension/model/repair` 三个服务，测试鉴权 401、非对象请求 400、路径白名单 400、OCR 识别、报告 Cookie、修补输出；测试素材统一直接取自 `.dev/tests/测试.jpg / 测试.webp / 测试.psd`（复制/裁剪到允许的临时数据目录；OCR 用 测试.webp，修补用 测试.jpg 中心裁剪，测试.psd 留给 Photoshop 手工验证）；`wait_ready` 对服务刚启动时的连接拒绝会重试；
 - 防污染约定：`dev/run-tests.ps1`、`smoke_services.py` 的 ServiceProc、`js/local-service.js` 的 buildEnv 均设置 `PYTHONDONTWRITEBYTECODE=1`，避免运行测试或插件本地服务时在 `Extension/runtime` 里生成 `__pycache__`（曾产生约 75MB / 460 个目录，已清理）；
 - `dev/run-tests.ps1`（`Extension/runtime/python` 运行时）串联以上测试，位于 `.dev/dev/`；`.dev/dev/package-release.ps1` 生成仅含 `Extension/` + `Fonts/` + `一键安装.cmd` 的干净发布目录（默认输出到 `漫嵌` 同级的 `漫嵌_Release`）；`.dev/dev/hot-update.js` 同步 Extension 与外层 Fonts 并生成隐藏顶层包装清单；`.dev/dev/build-offline-runtime.ps1` 重建运行时与模型；`Extension/tools/install.ps1` / 外层 `一键安装.cmd` 安装到 `%APPDATA%\Adobe\CEP\extensions\漫嵌\Extension` 与 `漫嵌\Fonts`（外层可见三项，CSXS 隐藏）。
 
@@ -151,7 +151,7 @@
   - 「字体组」下拉 `info_group_pick`：按功能过滤——字体功能为「无」时列出全部字体组；否则只列同功能的字体组（组的功能 = `ftGroupFuncTag` 取组内字体 `tags_lang` 中出现最多的标签）；当前所在组总是保留并标✔，顶部提供「移出字体组」；选择后 `ftMoveFontIntoGroup / ftMoveFontOutOfGroup`（整组移空时移除空组）再 `ftAfterGroupChange`（`mergeSameNameGroups` + `_rebuildIndex` + `syncFontsFolderStructure(emptied)` + 重绘列表 / getbooList / 更新计数 / nowSave）。
   - 下拉菜单 `info_menu ft_info_menu` 挂在 `body` 上（`position: fixed`，按下拉按钮的 `getBoundingClientRect()` 定位，空间不够时向上翻）：字体行本身 `overflow: hidden` 会把菜单裁掉；点外部 / 关闭信息框时自动收起（`mousedown.ftinfomenu`）。
   - 点信息框内部（`closest(".info_box")`）不再触发字体项选中（`mousedown.ftlistpick` 提前 return）。
-- 字体识别报告样例图（`report_core.py`）：`demo_sample_dirs()` 依次查 `Extension/ocr/yuzumarker-fontdetection/demo_fonts`（插件自带，已随包放入 6150 张 YuzuMarker 样例图）、`font-detection/demo_fonts`、`<model_root>/yuzumarker-fontdetection/demo_fonts`、`<model_root>/yuzumarker-font-detection-onnx/demo_fonts`（旧 ONNX 缓存）；之前只查前三处导致报告全部显示「暂无样例图」。候选字体属于 YuzuMarker 数据集（字体文件不随包分发），样例图只能使用数据集自带的固定文字「你好，世界 / 字型辨識 / Hello, world」。
+- 字体识别报告样例图（`report_core.py`）：`demo_sample_dirs()` 依次查 `Extension/model/ocr/yuzumarker-fontdetection/demo_fonts`（插件自带，已随包放入 6150 张 YuzuMarker 样例图）、`font-detection/demo_fonts`、`<model_root>/yuzumarker-fontdetection/demo_fonts`、`<model_root>/yuzumarker-font-detection-onnx/demo_fonts`（旧 ONNX 缓存）；之前只查前三处导致报告全部显示「暂无样例图」。候选字体属于 YuzuMarker 数据集（字体文件不随包分发），样例图只能使用数据集自带的固定文字「你好，世界 / 字型辨識 / Hello, world」。
 - 拖动交互：`markTagDropChip` 不再等 320ms 悬停，拖到标签栏标签上立即 `enterTagForDrag` 进入该标签（松手在标签上仍直接落地）。
 - 字体组复制图标发虚：去掉 `.opbar` 与 `.act_buttom` 的 opacity 过渡（`#test ... groupItem .opbar` 与 `#test .fontitem:not(.groupItem) .opbar` 的 `transition: opacity .22s …` 已删）——过渡会把 FontAwesome 图标提升为合成层，来回切组后文字反锯齿变灰发虚。
 - 字体文件夹即时刷新：`main.js` 在原有 1.2s 轮询基础上新增 `fs.watch` 监听（根目录 + 一级子目录，`ftRearmFontsFolderFsWatch / ftScheduleFontsFolderRescan`，260ms 防抖，签名确实变了才扫）；`refurFontags` 扫描后先 `applyScanUI()` 立即更新界面，`FontFolder.ensureInstalled` 改为后台执行（只负责提示与「系统已安装」名单，不再阻塞列表刷新）。

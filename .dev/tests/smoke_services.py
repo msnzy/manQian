@@ -167,7 +167,7 @@ class SmokeTest(unittest.TestCase):
         shutil.rmtree(cls.data_dir, ignore_errors=True)
 
     def test_ocr_service_auth_validation_and_offline_ocr(self):
-        svc = ServiceProc("ocr", os.path.join("ocr", "ocr_server.py"), self.data_dir)
+        svc = ServiceProc("ocr", os.path.join("model", "ocr", "ocr_server.py"), self.data_dir)
         try:
             wait_ready(svc.port, "manqian-ocr")
             st, _, _ = http(svc.port, "GET", "/health")
@@ -182,6 +182,29 @@ class SmokeTest(unittest.TestCase):
             obj = json.loads(txt)
             self.assertTrue(obj.get("ok"))
             self.assertGreaterEqual(len(obj.get("lines") or []), 1)
+            self.assertEqual(obj.get("clipWidth"), obj.get("width"), "no-pad OCR clipWidth == width")
+            self.assertEqual(obj.get("clipHeight"), obj.get("height"), "no-pad OCR clipHeight == height")
+            # 选区外扩协议：用 测试.jpg 的真实区域模拟「紧贴选区 + 四周外扩真实像素」，
+            # 服务端需裁回原选区坐标系（width/height=原选区、clipWidth/clipHeight=外扩剪贴板）
+            src = Image.open(self.ocr_src.replace("测试.webp", "测试.jpg")).convert("RGB")
+            tx1, ty1, tx2, ty2 = 878, 478, 937, 735
+            pad = 8
+            exp = src.crop((tx1 - pad, ty1 - pad, tx2 + pad, ty2 + pad))
+            exp_path = os.path.join(self.data_dir, "ocr_expanded.png")
+            exp.save(exp_path)
+            body = {"image_path": exp_path, "origin": [pad, pad], "origSize": [tx2 - tx1, ty2 - ty1], "max_side": 1800}
+            st, _, txt = http(svc.port, "POST", "/ocr", body=body, token=TOKEN, timeout=120)
+            self.assertEqual(st, 200, "expanded OCR must be 200: " + txt)
+            ex = json.loads(txt)
+            self.assertTrue(ex.get("ok"))
+            self.assertEqual((ex.get("width"), ex.get("height")), (tx2 - tx1, ty2 - ty1))
+            self.assertEqual((ex.get("clipWidth"), ex.get("clipHeight")), (tx2 - tx1 + 2 * pad, ty2 - ty1 + 2 * pad))
+            self.assertGreaterEqual(len(ex.get("lines") or []), 1)
+            joined = "".join(l.get("text") or "" for l in ex.get("lines") or [])
+            self.assertIn("抓到", joined, "expanded OCR should read the tight vertical region: " + joined)
+            for l in ex.get("lines") or []:
+                bx = l.get("box") or [0, 0, 0, 0]
+                self.assertTrue(0 <= bx[0] and bx[2] <= (tx2 - tx1) + 1 and 0 <= bx[1] and bx[3] <= (ty2 - ty1) + 1, bx)
             st, _, txt = http(svc.port, "POST", "/font", body="bad", token=TOKEN)
             self.assertEqual(st, 400, "non-dict /font body must be 400: " + txt)
             st, _, _ = http(svc.port, "GET", "/font-report/abcd", token=TOKEN)
@@ -193,7 +216,7 @@ class SmokeTest(unittest.TestCase):
             svc.stop()
 
     def test_report_service_token_cookie_and_origin(self):
-        svc = ServiceProc("report", os.path.join("ocr", "report_server.py"), self.data_dir, ["--rid", "smokeRid1"])
+        svc = ServiceProc("report", os.path.join("model", "ocr", "report_server.py"), self.data_dir, ["--rid", "smokeRid1"])
         try:
             wait_ready(svc.port, "manqian-report", timeout=20)
             st, _, _ = http(svc.port, "GET", "/health")
@@ -226,7 +249,7 @@ class SmokeTest(unittest.TestCase):
             svc.stop()
 
     def test_repair_service_auth_path_guard_and_inference(self):
-        svc = ServiceProc("repair", os.path.join("repair", "repair_server.py"), self.data_dir)
+        svc = ServiceProc("repair", os.path.join("model", "repair", "repair_server.py"), self.data_dir)
         try:
             wait_ready(svc.port, "manqian-repair", timeout=90)
             st, _, _ = http(svc.port, "POST", "/repair", body={})

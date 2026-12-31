@@ -61,6 +61,11 @@
             assert(typeof win.showAppPage === "function" && typeof win.ftEvalJsxFresh === "function", "main.js loaded");
             // 2) 主界面渲染
             assert(doc.querySelector("#bar_lang .chooser, #bar_lang .chooser_all") !== null, "tag bar rendered (tags.js)");
+            var barIds = [];
+            var barEls = doc.querySelectorAll(".chosebar_box > .chosebar");
+            for (var bi = 0; bi < barEls.length; bi++) barIds.push(barEls[bi].id);
+            assert(barIds.join("|") === "bar_lang|bar_vendor|bar_user|bar_fav", "default tag categories language/vendor/custom/fav", barIds.join("|"));
+            assert(typeof win.setTagCategoryVisible === "function" && typeof win.toggleTagCategoryMulti === "undefined" && typeof win.moveTagCategory === "undefined", "tag category visibility API present; legacy multi/order handlers removed");
             assert(doc.querySelector(".fontlist") !== null, "font list container present");
 
             // 3) 设置页：顺序 / 字体库卡片 / 无帮助入口
@@ -69,10 +74,15 @@
             var isSettings = doc.body.className.indexOf("ft-page-settings") >= 0 || doc.querySelector(".page3").style.display !== "none";
             assert(isSettings, "settings page opened");
             assert(doc.querySelector("#ft_help_overlay") === null && doc.querySelector("#help_card") === null, "help card & overlay removed");
-            var heads = doc.querySelectorAll(".page3 .opbox > h2");
+            var heads = doc.querySelectorAll(".page3 .opbox h2");
             var titles = [];
             for (var hi = 0; hi < heads.length; hi++) titles.push(String(heads[hi].textContent).trim());
-            assert(titles.join("|") === "字体库|功能标签|列表名称字体|主题|界面语言|备份", "settings section order", titles.join("|"));
+            assert(titles.join("|") === "字体库|主页字体显示|主题|界面语言|备份", "settings section order", titles.join("|"));
+            assert(doc.querySelectorAll(".page7 .tagmanage .tm_group").length === 3, "three default tag categories in filter settings");
+            assert(doc.querySelectorAll(".page7 .ftset_item").length === 3, "three filter bar switches: hide category / hide favorites / flatten groups");
+            assert(doc.querySelectorAll(".tagmanage .tm_vis").length === 3 && doc.querySelectorAll(".tagmanage .tm_mode").length === 0, "tag category visibility buttons rendered, multi/single removed");
+            assert(doc.querySelectorAll(".tagmanage .tm_scan:not(.hide)").length === 3, "every tag category has reset-all button");
+            assert(doc.querySelector(".tm_newgroup") !== null, "new tag category button present");
             assert(doc.querySelector("#settings_io_card") !== null && doc.querySelector("#settings_export_btn") !== null && doc.querySelector("#settings_reset_btn") !== null, "settings backup card present");
             assert(doc.querySelector("#font_lib_card") !== null && doc.querySelector("#font_lib_path_row") === null && doc.querySelector("#font_lib_path") === null, "font library card present (path row removed)");
             assert(doc.querySelector("#font_lib_count") !== null && doc.querySelector("#font_lib_open_btn") !== null && doc.querySelector("#font_lib_uninstall_btn") !== null && doc.querySelector("#font_lib_install_btn") === null, "font library card hooks kept (open folder / uninstall)");

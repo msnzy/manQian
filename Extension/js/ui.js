@@ -431,25 +431,27 @@ $(document).on('click', ".reset_buttom", function () {
 });
 
 
-// 筛选栏按钮三种状态循环：0 正常 → 1 隐藏筛选栏 → 2 拆开字体组 → 0 正常
-function ftGetFilterViewMode() {
-    var s = (typeof g_settings !== "undefined" && g_settings) ? g_settings : {};
-    if (s.flattenFontGroups) return 2;
-    if (s.tagsFilterHidden) return 1;
-    return 0;
-}
-
 // 独立设置项：分别隐藏功能栏 / 收藏栏、拆开字体组，并同步设置页开关
 function applyFilterDisplayOptions() {
     var s = (typeof g_settings !== "undefined" && g_settings) ? g_settings : {};
+    var masterHidden = !!s.tagsFilterHidden;
+    var hideFunc = masterHidden || !!s.filterBarHideFunc;
+    var hideFav = masterHidden || !!s.filterBarHideFav;
     $("body")
-        .toggleClass("ft-hide-bar-func", !!s.filterBarHideFunc)
-        .toggleClass("ft-hide-bar-fav", !!s.filterBarHideFav)
-        .toggleClass("ft-flatten-groups", !!s.flattenFontGroups);
+        .toggleClass("ft-hide-bar-func", hideFunc)
+        .toggleClass("ft-hide-bar-fav", hideFav)
+        .toggleClass("ft-flatten-groups", !!s.flattenFontGroups)
+        .toggleClass("ft-hide-cat-settings", hideFunc);
     $(".page7 .ftset_item").each(function () {
         var key = String($(this).attr("data-key") || "");
         if (!key) return;
-        $(this).toggleClass("on", !!s[key]);
+        var on = false;
+        if (key === "filterBarHideFunc") on = hideFunc;
+        else if (key === "filterBarHideFav") on = hideFav;
+        else on = !!s[key];
+        $(this).toggleClass("on", on)
+            .removeClass("disabled-by-parent")
+            .attr("aria-disabled", "false");
     });
 }
 
@@ -470,7 +472,13 @@ function applyTagsFilterVisibility() {
 // 左键：只隐藏 / 显示筛选栏
 function toggleTagsFilter() {
     if (typeof g_settings === "undefined" || !g_settings) return;
-    g_settings.tagsFilterHidden = !g_settings.tagsFilterHidden;
+    var next = !g_settings.tagsFilterHidden;
+    g_settings.tagsFilterHidden = next;
+    // 从主界面重新显示整条筛选栏时，把分类栏 / 收藏栏也一起恢复显示
+    if (!next) {
+        g_settings.filterBarHideFunc = false;
+        g_settings.filterBarHideFav = false;
+    }
     if (typeof saveSettings === "function") saveSettings();
     applyTagsFilterVisibility();
     $(".search_inp").val("");
@@ -488,6 +496,12 @@ $(document).on("contextmenu", ".filter_buttom", function (e) {
     ftOpenFilterSettingsPage();
     return false;
 });
+$(document).on("keydown.ftInfoEsc", function (e) {
+    if (e.which === 27 || e.keyCode === 27) {
+        $(".ft_info_menu").remove();
+        $(".fontitem .info_pick.open").removeClass("open");
+    }
+});
 $(document).on("click", ".page7 .ftset_return", function (e) {
     e.preventDefault();
     if (typeof showAppPage === "function") showAppPage("main", true);
@@ -497,7 +511,49 @@ $(document).on("click", ".page7 .ftset_item", function (e) {
     e.preventDefault();
     var key = String($(this).attr("data-key") || "");
     if (!key || typeof g_settings === "undefined" || !g_settings) return;
-    g_settings[key] = !g_settings[key];
+    // 非筛选栏开关（例如拆开字体组）直接切换，不要影响筛选栏总开关
+    if (key !== "filterBarHideFunc" && key !== "filterBarHideFav") {
+        g_settings[key] = !g_settings[key];
+        if (typeof saveSettings === "function") saveSettings();
+        applyTagsFilterVisibility();
+        return;
+    }
+    var wasMaster = !!g_settings.tagsFilterHidden;
+    var oldEffFunc = wasMaster || !!g_settings.filterBarHideFunc;
+    if (wasMaster) {
+        // 主界面隐藏整条筛选栏时，进入设置两个子项显示为开；
+        // 点掉其中一个，就显示对应的那一部分，另一个保持隐藏
+        g_settings.tagsFilterHidden = false;
+        if (key === "filterBarHideFunc") {
+            g_settings.filterBarHideFunc = false;
+            g_settings.filterBarHideFav = true;
+        } else if (key === "filterBarHideFav") {
+            g_settings.filterBarHideFav = false;
+            g_settings.filterBarHideFunc = true;
+        }
+    } else {
+        g_settings[key] = !g_settings[key];
+        g_settings.tagsFilterHidden = !!(g_settings.filterBarHideFunc && g_settings.filterBarHideFav);
+    }
+    // 关闭「隐藏分类栏」时，如果原因是所有分类都被逐个隐藏，则把分类恢复显示
+    var newEffFunc = !!g_settings.tagsFilterHidden || !!g_settings.filterBarHideFunc;
+    if (oldEffFunc && !newEffFunc && typeof ensureTagGroups === "function") {
+        ensureTagGroups();
+        var groups = g_settings.tagGroups || [];
+        var anyVisible = false;
+        for (var gi = 0; gi < groups.length; gi++) {
+            if (groups[gi].visible !== false && !groups[gi].hiddenBar) { anyVisible = true; break; }
+        }
+        if (groups.length && !anyVisible) {
+            for (var gj = 0; gj < groups.length; gj++) {
+                groups[gj].visible = true;
+                groups[gj].hiddenBar = false;
+            }
+            if (typeof ensureCategoryBars === "function") ensureCategoryBars();
+            if (typeof reloadChooserBar === "function") reloadChooserBar(true);
+            if (typeof renderTagManage === "function") renderTagManage();
+        }
+    }
     if (typeof saveSettings === "function") saveSettings();
     applyTagsFilterVisibility();
 });
@@ -524,7 +580,7 @@ function locateCurrentFont() {
 
             // PS 里多选了多个文字图层、且字体不一样时，一次把这几个字体都定位出来
             var items = (info.items && info.items.length) ? info.items : [info];
-            console.log("[漫嵌] 定位字体：选中文字图层 " +
+            ftDebug("[漫嵌] 定位字体：选中文字图层 " +
                 (info.layerCount === undefined ? "?" : info.layerCount) +
                 " 个 / 不同字体 " + items.length + " 个" +
                 (info.debug ? "（" + info.debug + "）" : "") +
@@ -550,7 +606,7 @@ function locateCurrentFont() {
             }
         }
         catch (e) {
-            console.log(e);
+            ftDebug(e);
             showToast("定位失败：无法解析当前字体信息", "error");
         }
     });
@@ -1521,7 +1577,18 @@ function act_info(event) {
 
     var funcInfo = ftFuncTagInfo();
     var funcField = funcInfo.field;
+    var tagGroups = (typeof ftVisibleTagGroups === "function") ? ftVisibleTagGroups() : [funcInfo.group];
     var funcVals = font ? ftFontFuncTags(font, funcField) : [];
+    function tagValsFor(g) {
+        if (!g) return [];
+        return isGroup ? ftGroupTagsValues(groupFonts, g.field) : (font ? ftFontFuncTags(font, g.field) : []);
+    }
+    function updateTagPickBtn($btn, g) {
+        if (!$btn || !$btn.length || !g) return;
+        var vals = tagValsFor(g);
+        $btn.toggleClass("is_empty", !vals.length)
+            .find(".info_pick_txt").text(vals.length ? vals.join("、") : "无");
+    }
     var curGroup = "";
     if (!isGroup) {
         try { curGroup = groupNameOfFont(font) || ""; } catch (eG) { curGroup = ""; }
@@ -1545,17 +1612,22 @@ function act_info(event) {
         $row2.find(".info_val").text(String(groupFonts.length) + " 个字体").removeClass("cantedit");
     }
 
-    // 「功能」行：点击右侧胶囊弹出下拉框，切换该字体（字体组 = 整组）的功能标签
+    // 标签大类行：每个显示中的大类一行，点击右侧胶囊弹出多选 / 单选菜单
     if (font) {
-        $ul.append(
-            '<li class="info_ctrl_row info_func_row">' +
-            '<span class="info_label">' + escapeHtml(funcInfo.name) + '</span>' +
-            '<button type="button" class="info_pick info_func_pick' + (funcVals.length ? "" : " is_empty") + '" data-ctrl="func" title="点击切换' + escapeHtml(funcInfo.name) + '">' +
-            '<span class="info_pick_txt">' + escapeHtml(funcVals.length ? funcVals.join("、") : "无") + '</span>' +
-            '<i class="fa fa-angle-down info_pick_caret" aria-hidden="true"></i>' +
-            '</button>' +
-            '</li>'
-        );
+        for (var tg = 0; tg < tagGroups.length; tg++) {
+            var tagG = tagGroups[tg];
+            if (!tagG) continue;
+            var tagVals = tagValsFor(tagG);
+            $ul.append(
+                '<li class="info_ctrl_row info_tag_row" data-group="' + escapeHtml(tagG.id) + '">' +
+                '<span class="info_label" title="' + escapeHtml(tagG.name) + '">' + escapeHtml(tagG.name) + '</span>' +
+                '<button type="button" class="info_pick info_tag_pick' + (tagVals.length ? "" : " is_empty") + '" data-group="' + escapeHtml(tagG.id) + '" title="点击选择' + escapeHtml(tagG.name) + '标签">' +
+                '<span class="info_pick_txt">' + escapeHtml(tagVals.length ? tagVals.join("、") : "无") + '</span>' +
+                '<i class="fa fa-angle-down info_pick_caret" aria-hidden="true"></i>' +
+                '</button>' +
+                '</li>'
+            );
+        }
     }
 
     // 「字体组」行：字体可以切换到功能匹配的字体组（功能为「无」时可选全部字体组）
@@ -1580,14 +1652,34 @@ function act_info(event) {
         '<i class="fa fa-trash-o" aria-hidden="true"></i>' +
         '<span class="info_del_txt">' + (isGroup ? "删除字体组" : "删除字体") + '</span>' +
         '</button>' +
+        // 同一行右侧：重置标签（所有大类标签一律清空为「无」）
+        '<button type="button" class="info_reset_btn" title="' +
+        (isGroup ? "重置组内所有字体标签为「无」" : "重置所有标签为「无」") +
+        '" aria-label="重置标签"><i class="fa fa-refresh" aria-hidden="true"></i></button>' +
         '</li>'
     );
+
+    $box.on("click", ".info_reset_btn", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeInfoMenus();
+        var targets = isGroup ? (groupFonts || []) : [font];
+        if (typeof ftResetFontTags === "function") ftResetFontTags(targets);
+        // 立即刷新当前展开面板里的标签按钮，不用重新打开
+        for (var rtg = 0; rtg < tagGroups.length; rtg++) {
+            var rtGroup = tagGroups[rtg];
+            if (!rtGroup) continue;
+            var $rtBtn = $box.find('.info_tag_pick[data-group="' + rtGroup.id + '"]');
+            if ($rtBtn.length) updateTagPickBtn($rtBtn, rtGroup);
+        }
+        return false;
+    });
 
     // 每个可复制的字段行尾放一个复制图标（平时隐藏，悬停该行才出现）
     $box.find("li").each(function () {
         var $li = $(this);
         if (!$li.find(".info_val").length) return;
-        $li.append('<i class="fa fa-clone info_copy_ico" aria-hidden="true"></i>');
+        $li.append('<i class="fa fa-files-o info_copy_ico" aria-hidden="true"></i>');
     });
 
     $(this).parent().after($box);
@@ -1627,10 +1719,10 @@ function act_info(event) {
         var prevTimer = $li.data("infoCopyTimer");
         if (prevTimer) clearTimeout(prevTimer);
         $li.addClass("info_copied");
-        $ico.removeClass("fa-clone").addClass("fa-check");
+        $ico.removeClass("fa-files-o").addClass("fa-check");
         var timer = setTimeout(function () {
             $li.removeClass("info_copied");
-            $ico.removeClass("fa-check").addClass("fa-clone");
+            $ico.removeClass("fa-check").addClass("fa-files-o");
             $li.removeData("infoCopyTimer");
         }, 1100);
         $li.data("infoCopyTimer", timer);
@@ -1701,7 +1793,7 @@ function act_info(event) {
         $(".fontitem .info_pick.open").removeClass("open");
     }
 
-    function openMenu($btn, items, onPick) {
+    function openMenu($btn, items, onPick, opts) {
         var wasOpen = $btn.hasClass("open");
         closeInfoMenus();
         if (wasOpen) return;
@@ -1721,15 +1813,31 @@ function act_info(event) {
                 '<button type="button" class="info_menu_item' + (it.on ? " on" : "") + (it.cls ? (" " + it.cls) : "") + '" role="menuitem" data-val="' +
                 escapeHtml(it.value === undefined || it.value === null ? "" : String(it.value)) + '">' +
                 '<span class="info_menu_txt">' + escapeHtml(it.label || "") + '</span>' +
-                (it.on ? '<i class="fa fa-check" aria-hidden="true"></i>' : '') +
+                '<i class="fa fa-check" aria-hidden="true"' + (it.on ? "" : ' style="display:none"') + '></i>' +
                 '</button>'
+            );
+        }
+        if (opts && opts.addInput) {
+            $menu.append(
+                '<div class="info_menu_add">' +
+                '<input type="text" class="cook_inp info_menu_add_inp" placeholder="' + escapeHtml(opts.placeholder || "输入新标签") + '" />' +
+                '<button type="button" class="info_menu_add_btn">添加</button>' +
+                '</div>'
             );
         }
         // 先隐藏并移出可视区域，量完尺寸定位后再显示，避免快速切换下拉时在左上角闪一下
         $menu.css({ visibility: "hidden", left: "-9999px", top: "-9999px" });
+        if (opts && opts.menuClass) $menu.addClass(opts.menuClass);
         $("body").append($menu);
         var r = $btn[0].getBoundingClientRect();
-        $menu.css({ minWidth: Math.max(108, Math.round(r.width)) });
+        if (opts && opts.menuWidth === "match") {
+            var mw0 = Math.max(108, Math.round(r.width));
+            $menu.css({ width: mw0, minWidth: mw0, maxWidth: mw0 });
+        } else if (opts && opts.menuWidth) {
+            $menu.css({ width: Math.round(opts.menuWidth), minWidth: Math.round(opts.menuWidth) });
+        } else {
+            $menu.css({ minWidth: Math.max(108, Math.round(r.width)) });
+        }
         var mw = $menu.outerWidth();
         var mh = $menu.outerHeight();
         var left = Math.round(r.left);
@@ -1743,41 +1851,104 @@ function act_info(event) {
         $menu.on("click", ".info_menu_item", function (e) {
             e.preventDefault();
             e.stopPropagation();
-            var val = String($(this).attr("data-val") || "");
+            var $item = $(this);
+            var val = String($item.attr("data-val") || "");
             closeInfoMenus();
-            onPick(val);
+            if (val === "__clear__") onPick("", false, true);
+            else onPick(val, true, false);
             return false;
         });
+        if (opts && typeof opts.onAdd === "function") {
+            function submitAdd() {
+                var $inp = $menu.find(".info_menu_add_inp");
+                var v = $.trim($inp.val() || "");
+                if (!v) { try { $inp[0].focus(); } catch (eF) { } return; }
+                var ok = opts.onAdd(v);
+                if (ok !== false) $inp.val("");
+            }
+            $menu.on("click", ".info_menu_add_btn", function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                submitAdd();
+                return false;
+            });
+            $menu.on("keydown", ".info_menu_add_inp", function (e) {
+                if (isImeComposing(e)) return;
+                if (e.which === 13) { e.preventDefault(); submitAdd(); }
+            });
+        }
         $menu.on("click", function (e) {
             e.stopPropagation();
             return false;
         });
     }
 
-    // 「功能」下拉
-    $box.on("click", ".info_func_pick", function () {
-        var items = [{ label: "无", value: "", on: funcVals.length === 0 }];
-        var tags = ftFuncTagsOrdered(funcInfo);
-        for (var ti = 0; ti < tags.length; ti++) {
-            items.push({ label: tags[ti], value: tags[ti], on: funcVals.length === 1 && funcVals[0] === tags[ti] });
+    // 标签大类下拉：每个大类只能有一个标签，选中后自动收起；可直接输入新标签
+    $box.on("click", ".info_tag_pick", function () {
+        var $btn = $(this);
+        var gid = String($btn.attr("data-group") || "");
+        var g = tagGroupById(gid);
+        if (!g) return false;
+        var vals = tagValsFor(g);
+        var items = [];
+        if (vals.length) {
+            items.push({ label: "无", value: "__clear__", cls: "danger" });
         }
-        openMenu($(this), items, function (val) {
+        var tags = (typeof ftTagsOrderedForGroup === "function") ? ftTagsOrderedForGroup(g) : [];
+        for (var ti = 0; ti < tags.length; ti++) {
+            items.push({ label: tags[ti], value: tags[ti], on: vals.indexOf(tags[ti]) !== -1 });
+        }
+        if (!tags.length) items.push({ empty: "还没有标签，在下方输入添加" });
+        function applyValue(val, on, clear) {
             var targets = isGroup ? (groupFonts || []) : [font];
+            var field = g.field;
             for (var k = 0; k < targets.length; k++) {
-                targets[k][funcField] = val ? [val] : [];
+                var f = targets[k];
+                if (!f) continue;
+                if (!$.isArray(f[field])) f[field] = [];
+                if (clear || !val || !on) {
+                    // 清空 / 取消勾选当前标签 = 该大类为「无」
+                    f[field] = [];
+                    continue;
+                }
+                // 每个大类只能有一个标签：选新标签直接替换原有标签
+                f[field] = [val];
             }
-            funcVals = val ? [val] : [];
-            $box.find(".info_func_pick").toggleClass("is_empty", !funcVals.length)
-                .find(".info_pick_txt").text(funcVals.length ? funcVals.join("、") : "无");
-            nowSave();
-            getbooList();
+            // 新标签写入大类标签白名单并持久化到设置，筛选栏设置页同步显示；顺序固定排在最后
+            var addedTag = false;
+            if (val && g.tags.indexOf(val) === -1) {
+                g.tags.push(val);
+                if (typeof ftOrderTagLast === "function") ftOrderTagLast(g, val);
+                addedTag = true;
+            }
+            if (addedTag && typeof saveSettings === "function") saveSettings();
+            if (typeof nowSave === "function") nowSave();
+            if (typeof tagFliter_barRefur === "function") tagFliter_barRefur();
+            if (typeof reloadChooserBar === "function") reloadChooserBar(true);
+            if (typeof getbooList === "function") getbooList();
+            if (typeof renderTagManage === "function") renderTagManage();
+            updateTagPickBtn($btn, g);
+        }
+        openMenu($btn, items, function (val, on, clear) {
+            applyValue(val, on, clear);
+        }, {
+            addInput: true,
+            placeholder: "输入新标签",
+            menuClass: "ft_tag_menu",
+            menuWidth: "match",
+            onAdd: function (val) {
+                if (val === "无") { showToast("「无」是保留名称，不能用作标签", "warn"); return false; }
+                applyValue(val, true, false);
+                closeInfoMenus();
+                return true;
+            }
         });
         return false;
     });
 
-    // 「字体组」下拉（只列功能匹配的字体组；功能为「无」时列全部）
+    // 「字体组」下拉（列出全部字体组）
     $box.on("click", ".info_group_pick", function () {
-        var funcNow = funcVals.length ? funcVals[0] : "";
+        var funcNow = "";
         var names = ftEligibleGroupNames(funcNow, funcField);
         var list = names.slice(0);
         if (curGroup && list.indexOf(curGroup) === -1) list.unshift(curGroup);
@@ -1786,12 +1957,14 @@ function act_info(event) {
         for (var ni = 0; ni < list.length; ni++) {
             items.push({ label: list[ni], value: list[ni], on: list[ni] === curGroup });
         }
-        if (!list.length) items.push({ empty: funcNow ? ("还没有「" + funcNow + "」的字体组") : "还没有字体组" });
+        if (!list.length) items.push({ empty: "还没有字体组" });
         openMenu($(this), items, function (val) {
             if (val === curGroup) return;
             var emptied = val ? ftMoveFontIntoGroup(font._id, val) : ftMoveFontOutOfGroup(font._id);
             if (emptied === null) return;
             ftAfterGroupChange(emptied);
+            // 移入字体组后：按组内已有标签处理冲突（不同则询问是否同步为组标签）
+            if (val && typeof ftHandleGroupTagConflicts === "function") ftHandleGroupTagConflicts([font]);
         });
         return false;
     });

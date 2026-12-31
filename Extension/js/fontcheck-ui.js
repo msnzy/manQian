@@ -2,7 +2,7 @@
  * 漫嵌：字体检测页（fontcheck）
  *
  * 负责当前文档文字图层扫描、字体统计、缺失/未收录检查、应用字体剪贴板、
- * 右键菜单、图层定位/独显与检测结果复制。页面只在打开字体检测页时检测与轮询。
+ * 右键菜单、图层定位/独显与检测结果复制。打开页面时检测一次，之后点击「重新检测」手动刷新。
  * 由 js/main.js 按功能拆分而来；脚本按顺序加载于 main.js 之前，仍共享全局函数/变量，
  * 保留原函数名与事件委托，兼容 CEP 11（仅 ES5 语法）。
  * ========================================================================== */
@@ -12,6 +12,8 @@ var g_fcIsoSnap = null;       // 点图层/字体胶囊前记录的图层可见�
 var g_fcAnchor = null;        // 字体检测里 Shift 范围多选的锚点行
 var g_fcAllSel = false;       // 「文字图层」全选是否处于开启状态（再点一次 / Esc 取消）
 var g_fcPrevSelIds = "";     // 全选之前 Photoshop 里选中的图层 id（取消全选时还原它）
+var g_fcDataSig = "";         // 最近一次渲染的数据指纹（复查数据未变时不重绘 DOM）
+var g_fcEnvSig = "";          // 最近一次渲染时的字体环境指纹（字体库 / PS 已安装字体）
 
 // 使用字体定位 / 字体检测前，先确认当前 Photoshop 文档里有没有文字图层
 var g_docTextCheckBusy = false;
@@ -42,14 +44,15 @@ function psCheckDocHasTextLayers(onOk) {
     });
 }
 
-// 打开「字体检测」独立页面并自动检测一次
+// 打开「字体检测」独立页面并检测一次（之后由「重新检测」按钮手动刷新）
 var g_fcpReturn = "main";   // 检测页返回时回到进入前的那一页
 
 // 先把内容同步画出来再显示，避免切页后空一帧、随后内容才出现（看起来像闪一下）
 function openFontCheckPage() {
     if (g_fontCheckData) renderFontCheckResult(g_fontCheckData);
-    runFontCheck(!!g_fontCheckData);
-    startFontCheckDocPoll();
+    runFontCheck(!!g_fontCheckData, false);
+    // 刷新 PS 可用字体表（缺失字体替换时优先选 PS 已加载的字重）
+    try { if (typeof ocrPsFontMapRefresh === "function") ocrPsFontMapRefresh(); } catch (ePsMap) { }
     showAppPage("fontcheck");
 }
 
@@ -61,35 +64,8 @@ $(document).on("click", "#fontcheck_buttom", function () {
     });
 });
 
-// 字体检测页：轮询 Photoshop 活动文档签名，打开新文档 / 切换文档时自动重新检测。
-// 按需初始化：首次打开字体检测页时才启动定时器，未使用检测功能的用户不产生任何轮询。
-var g_fcDocSig = null;
-var g_fcDocPollIntervalId = 0;
-
-function ftFontCheckDocPoll() {
-    if (typeof currentAppPage === "function" && currentAppPage() !== "fontcheck") {
-        g_fcDocSig = null;
-        return;
-    }
-    // 面板被折叠 / 隐藏时不轮询 Photoshop
-    if (typeof document !== "undefined" && document.hidden) return;
-    if (typeof cs === "undefined" || !cs || typeof cs.evalScript !== "function") return;
-    cs.evalScript("ps_getDocSignature()", function (r) {
-        var sig = String(r === undefined || r === null ? "" : r);
-        if (!sig) { g_fcDocSig = null; return; }
-        if (g_fcDocSig === null) { g_fcDocSig = sig; return; }
-        if (sig !== g_fcDocSig) {
-            g_fcDocSig = sig;
-            fcResetSelectionState();
-            if (typeof runFontCheck === "function") runFontCheck(!!g_fontCheckData);
-        }
-    });
-}
-
-function startFontCheckDocPoll() {
-    if (g_fcDocPollIntervalId) return;
-    g_fcDocPollIntervalId = setInterval(ftFontCheckDocPoll, 1500);
-}
+// 面板内小眼睛状态（仅由面板自身切换，不与 PS 图层面板联动）
+var g_fcPanelVis = {};
 
 // 检测页返回 → 回到进来的那一页
 $(document).on("click", ".fcp_return", function () {
@@ -97,10 +73,19 @@ $(document).on("click", ".fcp_return", function () {
     showAppPage(g_fcpReturn === "settings" ? "settings" : "main");
 });
 
-// 「重新检测」：重新扫描当前文档的所有文字图层（不复用上一轮结果）
+// 「重新检测」按钮：手动重新扫描当前文档的文字图层与字体
 $(document).on("click", "#fontcheck_run", function () {
-    fcResetSelectionState();
-    runFontCheck(false);
+    var $btn = $(this);
+    $btn.blur();
+    var hadActive = (g_fcIsoSnap !== null) || !!g_fcAllSel || !!g_fcPrevSelIds;
+    var doRun = function () {
+        fcResetSelectionState();
+        // 不强制重绘：数据没变时保留现有列表 DOM 与滚动位置，只有内容或字体环境变化才刷新
+        runFontCheck(true, false);
+    };
+    // 有独显 / 全选状态时先退出并恢复原来的图层选中，再重新检测，避免状态残留
+    if (hadActive && typeof fcRestoreLayers === "function") fcRestoreLayers(doRun);
+    else doRun();
 });
 
 // 面板字体列表里所有已收录的 PostScript 名（用于标记「未收录」）
@@ -117,33 +102,47 @@ function buildKnownPSMap() {
             var ps = it.postScriptName || "";
             if (ps) {
                 var key = String(ps).toLowerCase();
-                if (!map[key]) map[key] = { family: it.family || "", name: it.name || "", style: it.style || "" };
+                if (!map[key]) map[key] = { family: it.family || "", name: it.name || "", style: it.style || "", display: it.displayName || it.name || "" };
             }
         }
     })(fontages.list);
     return map;
 }
-// 把 PostScript 名转成更好看的显示名（优先用面板里收录的 family）
+// 把 PostScript 名转成更好看的显示名（优先用面板里收录的 family，其次用名称数据库里记录的名称）
 function psToDisplayName(ps, knownMap) {
     if (!ps) return "（未知字体）";
     // 以前完全忽略传入的 map 而每次全表扫描，检测页「图层 × 字体」双循环里退化成 O(n³)
     var map = knownMap || buildKnownPSMap();
     var key = String(ps).toLowerCase();
     var hit = Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
-    if (hit && (hit.family || hit.name)) return hit.family || hit.name;
+    if (hit && (hit.display || hit.family || hit.name)) return hit.display || hit.family || hit.name;
     // 兜底：只去掉 Adobe 子集前缀（如 ABCDEF+），其余照原样显示更利于用户辨认
     return String(ps).replace(/^[A-Z]{6}\+/, "");
 }
 
 function renderFontCheckIdle(msg) {
-    $("#fontcheck_result").html('<div class="fc_idle">' + escapeHtml(msg || "点上面的「重新检测」，查看每个文字图层用了什么字体。") + "</div>");
+    g_fcDataSig = "";
+    $("#fontcheck_result").html('<div class="fc_idle">' + escapeHtml(msg || "正在检测当前文档的文字图层…") + "</div>");
     $("#fontcheck_copy").addClass("hide");
     $("#fontcheck_locate_layer").addClass("hide");
+    $(".fc_rep_mask").remove();
 }
 
 var g_fcRescanPending = false;   // 扫描进行中又请求刷新时，等这次结束后补扫一次
 
-function runFontCheck(keepResult) {
+function fcDataSignature(data) {
+    try {
+        var layers = (data && data.layers) ? data.layers : [];
+        var parts = [String((data && data.docName) || "")];
+        for (var i = 0; i < layers.length; i++) {
+            var ly = layers[i] || {};
+            parts.push([ly.id, ly.name, ly.path, (ly.fonts || []).join(","), (ly.sizes || []).join(",")].join("\u0001"));
+        }
+        return parts.join("\u0002");
+    } catch (e) { return ""; }
+}
+
+function runFontCheck(keepResult, forceRender) {
     var $btn = $("#fontcheck_run");
     if ($btn.hasClass("busy")) { g_fcRescanPending = true; return; }
     g_fcRescanPending = false;
@@ -153,24 +152,38 @@ function runFontCheck(keepResult) {
     // 字体是否可用以 Fonts 文件夹扫描 / 自动安装的结果为准（不再扫描 Photoshop 字体列表）
     cs.evalScript("getTextLayersJson()", function (result) {
         $btn.removeClass("busy");
-        handleFontCheckData(result);
+        handleFontCheckData(result, keepResult, forceRender);
         // 扫描期间又有刷新请求：补扫一次，保证界面显示最新状态
         if (g_fcRescanPending) {
             g_fcRescanPending = false;
-            runFontCheck(true);
+            runFontCheck(true, false);
         }
     });
 }
 
-function handleFontCheckData(result) {
+// 字体环境指纹：文档数据没变、但字体库 / PS 已安装字体变化时，缺失/未收录状态可能变化，需要重绘
+function fcFontEnvSignature() {
+    var host = (typeof g_hostFontNames !== "undefined" && g_hostFontNames) ? g_hostFontNames : {};
+    var keys = [];
+    for (var k in host) {
+        if (Object.prototype.hasOwnProperty.call(host, k)) keys.push(k);
+    }
+    keys.sort();
+    var libLen = (typeof fontages !== "undefined" && fontages && fontages.list) ? fontages.list.length : 0;
+    return libLen + "\u0001" + keys.join("\u0002");
+}
+
+function handleFontCheckData(result, keepResult, forceRender) {
     var data = null;
     try { data = JSON.parse(result); } catch (e) { data = null; }
 
     if (!data) {
+        g_fontCheckData = null;
         renderFontCheckIdle("检测失败：无法从 Photoshop 获取文档信息。");
         return;
     }
     if (!data.ok) {
+        g_fontCheckData = null;
         var msg = data.reason === "no-doc"
             ? "当前没有打开的文档，请先在 Photoshop 里打开一个文档。"
             : "检测失败，请确认当前文档处于可编辑状态。";
@@ -178,12 +191,25 @@ function handleFontCheckData(result) {
         return;
     }
     if (!data.layers || !data.layers.length) {
+        g_fontCheckData = null;
         renderFontCheckIdle("文档「" + escapeHtml(data.docName) + "」里没有文字图层（空文字图层会自动跳过）。");
         return;
     }
 
+    var newSig = fcDataSignature(data);
+    var newEnv = fcFontEnvSignature();
+    var same = (newSig === g_fcDataSig) && (newEnv === g_fcEnvSig) && $("#fontcheck_result .fc_layer").length > 0;
     g_fontCheckData = data;
-    renderFontCheckResult(data);
+    g_fcDataSig = newSig;
+    g_fcEnvSig = newEnv;
+    // 面板内小眼睛状态完全独立：默认全睁眼，仅由面板内点击眼睛改变，不读取 PS 图层可见性
+    var nextVis = {};
+    for (var vi = 0; vi < data.layers.length; vi++) {
+        var vk = String(data.layers[vi].id);
+        nextVis[vk] = (g_fcPanelVis[vk] === undefined) ? 1 : g_fcPanelVis[vk];
+    }
+    g_fcPanelVis = nextVis;
+    if (forceRender || !same) renderFontCheckResult(data);
 }
 
 function formatLayerSizes(ly) {
@@ -195,6 +221,15 @@ function formatLayerSizes(ly) {
         parts.push(isFinite(n) ? n.toFixed(2) : String(sizes[i]));
     }
     return parts.join(" / ") + " pt";
+}
+
+// OCR 生成的文字统一放在「OCR 生成文字」组里，检测结果显示时不带这个组名，与其他图层一致
+var FC_OCR_GROUP = "OCR 生成文字";
+function fcDisplayPath(path) {
+    var p = String(path || "");
+    if (p === FC_OCR_GROUP) return "";
+    if (p.indexOf(FC_OCR_GROUP + " / ") === 0) return p.substring(FC_OCR_GROUP.length + 3);
+    return p;
 }
 
 // 每种字体一个固定的标签颜色：同一个字体在「字体统计」和「图层明细」里颜色一致，
@@ -258,32 +293,22 @@ function renderFontCheckResult(data) {
     }
     order.sort(function (a, b) { return usage[b].count - usage[a].count; });
 
-    // 「无字体信息」是统计占位项，不能算进「N 种字体」；同时统计不在字体库中的字体数用于提醒
+    // 「无字体信息」是统计占位项，不能算进「N 种字体」
     var realFontCount = 0;
-    var missingPanelCount = 0;
     for (var rf = 0; rf < order.length; rf++) {
         if (order[rf] === "__none__") continue;
         realFontCount++;
-        if (usage[order[rf]] && usage[order[rf]].missing) missingPanelCount++;
     }
 
     var html = [];
 
     html.push('<div class="fc_summary">');
-    html.push('<div class="fc_stat fc_stat_click" data-act="select-all" title="点击在 Photoshop 图层面板中选中所有文字图层（再点一次取消，并恢复之前选中的图层）"><b>' + layers.length + '</b><span>文字图层</span></div>');
-    html.push('<div class="fc_stat fc_stat_click" data-act="doc-filter" title="点击跳转到主界面，只显示当前文档字体（仅匹配 Fonts 字体库）"><b>' + realFontCount + '</b><span>种字体</span></div>');
+    html.push('<div class="fc_stat fc_stat_click" data-act="select-all" title="选中全部图层"><b>' + layers.length + '</b><span>文字图层</span></div>');
+    html.push('<div class="fc_stat fc_stat_click" data-act="doc-filter" title="筛选当前文档字体"><b>' + realFontCount + '</b><span>种字体</span></div>');
     html.push('<div class="fc_stat fc_stat_click' + (problemCount ? ' warn' : '') + '" data-act="missing" title="' +
-        (problemCount ? "点击高亮并在 Photoshop 图层面板中选中使用缺失/未收录字体的图层" : "当前文档没有使用缺失/未收录字体的图层") +
+        (problemCount ? "选中缺失字体图层" : "无缺失字体") +
         '"><b>' + problemCount + '</b><span>缺失/未收录</span></div>');
     html.push("</div>");
-
-    if (missingPanelCount > 0) {
-        html.push('<div class="fc_lib_hint">' +
-            '<i class="fa fa-info-circle"></i>' +
-            '<span>带「缺失/未收录」的 ' + missingPanelCount + ' 种字体不在字体库中（系统字体也需放入 Fonts 文件夹）</span>' +
-            '<button type="button" class="fc_lib_manage">打开字体库</button>' +
-            '</div>');
-    }
 
     html.push('<div class="fc_fonts">');
     // 先给每种字体定一个颜色（同一字体概览与明细共用），并尽量让不同字体颜色不同
@@ -303,13 +328,12 @@ function renderFontCheckResult(data) {
             continue;
         }
         var cls = usage[key].bad ? "fc_chip miss" : ("fc_chip " + (fcColorOf[key] || ""));
-        var tip = usage[key].missing
-            ? "不在字体库中；点击可高亮并选中使用它的图层"
-            : (usage[key].noinstall
-                ? "这台机器的 Photoshop 里没有安装这个字体"
-                : "点击高亮下面使用它的图层并在 Photoshop 中选中；右键在字体列表中定位");
-        html.push('<span class="' + cls + ' fc_chip_loc" data-ps="' + escapeHtml(key) + '" title="' + escapeHtml(tip + "（" + key + "）") + '">' +
-            escapeHtml(psToDisplayName(key, known)) + "<i>×" + usage[key].count + "</i></span>");
+        var dispName = psToDisplayName(key, known);
+        var tip = usage[key].bad
+            ? "左键选中图层，右键替换字体"
+            : "左键选中图层，右键定位字体";
+        html.push('<span class="' + cls + ' fc_chip_loc" data-ps="' + escapeHtml(key) + '" data-lib="' + (usage[key].missing ? "0" : "1") + '" title="' + escapeHtml(tip) + '">' +
+            escapeHtml(dispName) + "<i>×" + usage[key].count + "</i></span>");
     }
     html.push("</div>");
 
@@ -318,50 +342,42 @@ function renderFontCheckResult(data) {
         var ly = layers[n];
         var chips = "";
         var fs2 = ly.fonts || [];
+        var rowIssue = false;
         if (!fs2.length) {
+            rowIssue = true;
             chips = '<span class="fc_lf none">无字体信息</span>';
         }
         else {
             for (var m = 0; m < fs2.length; m++) {
                 var fkey = fs2[m];
                 var miss = usage[fkey] ? usage[fkey].bad : !known[String(fkey).toLowerCase()];
+                if (miss) rowIssue = true;
                 var dispName = psToDisplayName(fkey, known);
                 chips += '<span class="fc_lf' + (miss ? " miss" : (" " + (fcColorOf[fkey] || ""))) + '"' +
-                    ' data-ps="' + escapeHtml(fkey) + '"' +
-                    ' title="点击在字体列表中定位「' + escapeHtml(dispName) + '」">' +
+                    ' data-ps="' + escapeHtml(fkey) + '">' +
                     escapeHtml(dispName) + "</span>";
             }
         }
 
-        var meta = [];
-        if (ly.path) meta.push('<span class="fc_group" title="所在图层组">' + escapeHtml(ly.path) + "</span>");
-        var sizeTxt = formatLayerSizes(ly);
-        if (sizeTxt) {
-            // 字号颜色跟着前面第一个字体标签走，保持同一字体同一配色
-            var sizeCls = "";
-            if (fs2.length) {
-                var f0 = fs2[0];
-                var firstMiss = usage[f0] ? usage[f0].bad : !known[String(f0).toLowerCase()];
-                sizeCls = firstMiss ? " miss" : (" " + (fcColorOf[f0] || ""));
-            }
-            meta.push('<span class="fc_size' + sizeCls + '">' + escapeHtml(sizeTxt) + "</span>");
-        }
-        if (ly.visible === false) meta.push('<span class="fc_hidden">已隐藏</span>');
-
+        // 小眼睛状态只由面板自身维护，不与 Photoshop 图层面板联动
+        var panelVisible = g_fcPanelVis[String(ly.id)];
+        if (panelVisible === undefined) panelVisible = 1;
+        // 图层明细只显示字体标签：不显示所在组、字号等附加信息
         html.push('<div class="fc_layer" data-lid="' + escapeHtml(ly.id) + '"' +
             ' data-name="' + escapeHtml(ly.name) + '"' +
             ' data-path="' + escapeHtml(ly.path || "") + '"' +
             ' data-fonts="' + escapeHtml(fs2.join("|")) + '"' +
-            ' title="点击在 Photoshop 中选中这个图层">' +
+            ' data-issue="' + (rowIssue ? "1" : "0") + '"' +
+            ' title="选中图层">' +
             '<div class="fc_lmain">' +
             '<div class="fc_lname">' + escapeHtml(ly.name) + "</div>" +
-            '<div class="fc_lfonts">' + chips + meta.join("") + "</div>" +
+            '<div class="fc_lfonts">' + chips + "</div>" +
             "</div>" +
             '<div class="fc_lacts">' +
-            '<i class="fa ' + (ly.visible === false ? "fa-eye-slash" : "fa-eye") + ' fc_act" data-act="vis" title="在 Photoshop 里显示 / 隐藏这个文字图层（快速对比排版）"></i>' +
-            '<i class="fa fa-clone fc_act" data-act="copy" title="复制这个图层的字体（一个图层有多个字体时复制第一个）"></i>' +
-            '<i class="fa fa-check fc_act fc_act_apply" data-act="apply" title="把已复制的字体应用到这个图层"></i>' +
-            '<i class="fa fa-crosshairs fc_act" data-act="find" title="在字体列表中定位这个图层的字体（一个图层有多个字体时定位第一个）"></i>' +
+            '<i class="fa ' + (panelVisible ? "fa-eye" : "fa-eye-slash") + ' fc_act" data-act="vis" title="显示 / 隐藏"></i>' +
+            '<i class="fa fa-files-o fc_act" data-act="copy" title="复制字体"></i>' +
+            '<i class="fa fa-check fc_act fc_act_apply" data-act="apply" title="应用字体"></i>' +
+            '<i class="fa fa-crosshairs fc_act" data-act="find" title="定位字体"></i>' +
             "</div>" +
             "</div>");
     }
@@ -377,6 +393,273 @@ function renderFontCheckResult(data) {
         refreshFontClipBar();
     }
 }
+
+// ---------- 缺失字体一键替换 ----------
+var g_fcReplaceLib = [];
+var g_fcReplaceLibMap = {};
+var g_fcReplaceFrom = "";
+var g_fcReplaceTo = "";
+
+function fcLibraryFontList() {
+    var out = [], seen = {};
+    (function walk(list) {
+        if (!list) return;
+        for (var i = 0; i < list.length; i++) {
+            var it = list[i];
+            if (!it) continue;
+            if (it._type === "group" || it.fonts) { walk(it.fonts || []); continue; }
+            if (!it.postScriptName) continue;
+            var k = String(it.postScriptName).toLowerCase();
+            if (seen[k]) continue;
+            seen[k] = 1;
+            out.push(it);
+        }
+    })((typeof fontages !== "undefined" && fontages) ? fontages.list : []);
+    return out;
+}
+
+function fcFontLabelOf(f) {
+    if (!f) return "";
+    return String(f.displayName || f.name || f.family || f.postScriptName || "");
+}
+
+function fcFontAvailableInPs(ps) {
+    if (typeof g_psFontPsReady !== "undefined" && g_psFontPsReady) {
+        return !!g_psFontPsMap[String(ps || "").toLowerCase()];
+    }
+    return true;
+}
+
+function fcMissingFontList(data) {
+    var known = buildKnownPSMap();
+    var host = g_hostFontNames || {};
+    var hasHost = Object.keys(host).length > 0;
+    var map = {}, order = [];
+    var layers = (data && data.layers) || [];
+    for (var i = 0; i < layers.length; i++) {
+        var fs = (layers[i] && layers[i].fonts) || [];
+        for (var j = 0; j < fs.length; j++) {
+            var ps = fs[j];
+            if (!ps) continue;
+            var key = String(ps).toLowerCase();
+            if (!map[key]) {
+                map[key] = {
+                    ps: ps,
+                    count: 0,
+                    name: psToDisplayName(ps, known),
+                    missing: !known[key],
+                    noinstall: hasHost && !host[key]
+                };
+                order.push(key);
+            }
+            map[key].count++;
+        }
+    }
+    var out = [];
+    for (var k = 0; k < order.length; k++) {
+        var u = map[order[k]];
+        if (u.missing || u.noinstall) out.push(u);
+    }
+    return out;
+}
+
+function fcCloseReplacePanel() {
+    $(".fc_rep_mask").remove();
+    g_fcReplaceFrom = "";
+    g_fcReplaceTo = "";
+    g_fcReplaceLib = [];
+    g_fcReplaceLibMap = {};
+}
+
+// 按 Fonts 字体库分组整理替换下拉框（optgroup）
+function fcGroupedReplaceLib() {
+    var groups = [], byName = {}, seen = {};
+    var list = (typeof fontages !== "undefined" && fontages) ? fontages.list : [];
+    function addFont(gn, it) {
+        if (!it || !it.postScriptName) return;
+        var key = String(it.postScriptName).toLowerCase();
+        if (seen[key]) return;
+        seen[key] = 1;
+        if (!byName[gn]) { byName[gn] = { name: gn, fonts: [] }; groups.push(byName[gn]); }
+        byName[gn].fonts.push(it);
+    }
+    for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        if (!it) continue;
+        if (it._type === "group" || it.fonts) {
+            var gn = String(it.groupName || it.name || "其他字体");
+            var fs = it.fonts || [];
+            for (var j = 0; j < fs.length; j++) addFont(gn, fs[j]);
+        } else {
+            addFont("其他字体", it);
+        }
+    }
+    return groups;
+}
+
+// 右键缺失字体打开替换面板：上方显示缺失字体，下方用下拉框选择替换字体
+function fcOpenReplacePanel(fromPs) {
+    if (!g_fontCheckData) { showToast("还没有检测结果，请点击「重新检测」", "warn"); return; }
+    var list = fcMissingFontList(g_fontCheckData);
+    var from = String(fromPs || (list.length ? list[0].ps : "") || "");
+    if (!from) { showToast("没有需要替换的缺失字体", "warn"); return; }
+    var lib = [];
+    var libMap = {};
+    var rawLib = fcLibraryFontList();
+    for (var l = 0; l < rawLib.length; l++) {
+        var lf = rawLib[l];
+        if (!fcFontAvailableInPs(lf.postScriptName)) continue;
+        lib.push(lf);
+        libMap[String(lf.postScriptName || "").toLowerCase()] = lf;
+    }
+    if (!lib.length) { showToast("字体库里没有可用的替换字体", "warn"); return; }
+    var entry = null;
+    for (var i = 0; i < list.length; i++) {
+        if (String(list[i].ps).toLowerCase() === from.toLowerCase()) { entry = list[i]; break; }
+    }
+    var dispName = psToDisplayName(from, buildKnownPSMap());
+    var meta = entry ? ("×" + entry.count + (entry.missing ? " · 不在字体库" : " · 未安装"))
+        : (g_fcReplaceLibMap[String(from).toLowerCase()] ? "未安装" : "");
+    // 顺序与主页字体组一致：暖色组头（箭头 + 组名 + 数量），下方为冷色字体行；默认收起，点单行框才展开
+    var groups = fcGroupedReplaceLib();
+    var groupHtml = [];
+    for (var gi = 0; gi < groups.length; gi++) {
+        var g = groups[gi], frows = [];
+        for (var oi = 0; oi < g.fonts.length; oi++) {
+            var f = g.fonts[oi];
+            var ps = String(f.postScriptName || "");
+            if (!libMap[String(ps).toLowerCase()]) continue;
+            frows.push('<div class="fc_rep_font" data-ps="' + escapeHtml(ps) + '">' + escapeHtml(fcFontLabelOf(f)) + '</div>');
+        }
+        if (!frows.length) continue;
+        groupHtml.push('<div class="fc_rep_group">' +
+            '<div class="fc_rep_group_head"><i class="fa fa-caret-down fc_rep_group_arrow" aria-hidden="true"></i>' +
+            '<span class="fc_rep_group_name">' + escapeHtml(g.name) + '</span>' +
+            '<span class="fc_rep_group_cnt">' + frows.length + '</span></div>' +
+            '<div class="fc_rep_group_fonts">' + frows.join("") + '</div></div>');
+    }
+    $(".fc_rep_mask").remove();
+    var html = '<div class="fc_rep_mask">' +
+        '<div class="fc_rep_box" role="dialog">' +
+        '<div class="fc_rep_title">替换缺失字体</div>' +
+        '<div class="fc_rep_stack">' +
+        '<div class="fc_rep_block">' +
+        '<div class="fc_rep_label">缺失字体</div>' +
+        '<div class="fc_rep_from"><b>' + escapeHtml(dispName) + '</b>' + (meta ? '<span>' + escapeHtml(meta) + '</span>' : '') + '</div>' +
+        '</div>' +
+        '<div class="fc_rep_block">' +
+        '<div class="fc_rep_label">替换为</div>' +
+        '<div class="fc_rep_picker_wrap">' +
+        '<button type="button" class="fc_rep_trigger" id="fc_rep_trigger"><span class="fc_rep_trigger_txt">选择替换字体</span><i class="fa fa-caret-down" aria-hidden="true"></i></button>' +
+        '<div class="fc_rep_groups hide" id="fc_rep_groups">' + groupHtml.join("") + '</div>' +
+        '</div>' +
+        '</div>' +
+        '</div>' +
+        '<div class="fc_rep_btns">' +
+        '<button type="button" class="fc_rep_cancel">取消</button>' +
+        '<button type="button" class="fc_rep_ok">替换</button>' +
+        '</div></div></div>';
+    $("body").append(html);
+    g_fcReplaceLib = lib;
+    g_fcReplaceLibMap = libMap;
+    g_fcReplaceFrom = from;
+    g_fcReplaceTo = "";
+}
+
+function fcApplyReplaceMapping() {
+    var from = g_fcReplaceFrom;
+    var to = String(g_fcReplaceTo || "");
+    if (!from || !to || String(to).toLowerCase() === String(from).toLowerCase()) {
+        showToast("请选择替换字体", "warn"); return;
+    }
+    var mapping = [{ from: from, to: to }];
+    var $ok = $(".fc_rep_ok");
+    if ($ok.hasClass("busy")) return;
+    $ok.addClass("busy").prop("disabled", true);
+    var expr = "ps_replaceMissingFonts('" + safeEvalArg(JSON.stringify(mapping)) + "')";
+    var cb = function (r) {
+        $ok.removeClass("busy").prop("disabled", false);
+        var obj = null;
+        try { obj = JSON.parse(String(r === undefined || r === null ? "" : r)); } catch (e) { obj = null; }
+        if (!obj || !obj.ok) {
+            var m = "替换失败：" + ((obj && (obj.message || obj.reason)) || "请确认 Photoshop 中已打开文档");
+            showToast(m, "error");
+            return;
+        }
+        if (obj.reason === "not-found" || !obj.matched) {
+            showToast("没有找到使用这些字体的图层", "warn");
+            return;
+        }
+        var msg = "已替换 " + (obj.replaced || 0) + " 个图层";
+        if (obj.failed && obj.failed.length) msg += "，失败 " + obj.failed.length + " 个";
+        fcCloseReplacePanel();
+        showToast(msg, (obj.failed && obj.failed.length) ? "warn" : "");
+        fcResetSelectionState();
+        setTimeout(function () { runFontCheck(true, false); }, 160);
+    };
+    try {
+        if (typeof ftEvalJsxFresh === "function") ftEvalJsxFresh(expr, cb);
+        else cs.evalScript(expr, cb);
+    } catch (e) {
+        $ok.removeClass("busy").prop("disabled", false);
+        showToast("替换失败：" + e, "error");
+    }
+}
+
+$(document).on("click", "#fc_rep_trigger", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    var open = $("#fc_rep_groups").toggleClass("hide").hasClass("hide") ? false : true;
+    $(this).toggleClass("open", open);
+});
+
+$(document).on("click", ".fc_rep_font", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    $(".fc_rep_font.on").removeClass("on");
+    $(this).addClass("on");
+    g_fcReplaceTo = String($(this).attr("data-ps") || "");
+    $("#fc_rep_trigger_txt, .fc_rep_trigger_txt").text($(this).text());
+    $("#fc_rep_groups").addClass("hide");
+    $("#fc_rep_trigger").removeClass("open");
+});
+
+$(document).on("click", ".fc_rep_cancel", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    fcCloseReplacePanel();
+});
+
+$(document).on("click", ".fc_rep_ok", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    fcApplyReplaceMapping();
+});
+
+$(document).on("mousedown", ".fc_rep_mask", function (e) {
+    if (e.target === this) {
+        e.preventDefault();
+        fcCloseReplacePanel();
+    }
+    e.stopPropagation();
+});
+
+$(document).on("keydown", function (e) {
+    if ((e.which === 27 || e.keyCode === 27) && $(".fc_rep_mask").length) {
+        e.preventDefault();
+        fcCloseReplacePanel();
+    }
+});
+
+// 右键缺失字体标签也可打开替换面板
+$(document).on("contextmenu", ".fc_lf.miss", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    var ps = $(this).attr("data-ps");
+    if (!ps) return false;
+    fcOpenReplacePanel(ps);
+    return false;
+});
 
 // ---------- 检测结果的通用操作 ----------
 
@@ -464,6 +747,52 @@ function locateFontInList(ps) {
         if (where !== "current" && where !== "all")
             showToast("「" + name + "」不在字体库中", "warn");
     }, 80);
+}
+
+// 一个文字图层含多种字体时：定位其中已安装 / 已收录的字体，只提示没安装的那几个
+function fcFontIsBad(ps, known, host, hasHost) {
+    var key = String(ps || "").toLowerCase();
+    return !Object.prototype.hasOwnProperty.call(known, key) || (hasHost && !host[key]);
+}
+
+// 一个文字图层含多种字体时：全部已收录字体一起定位（多选高亮），只提示未收录的那几个
+function fcLocateLayerFonts(fonts) {
+    var known = buildKnownPSMap();
+    var host = g_hostFontNames || {};
+    var hasHost = Object.keys(host).length > 0;
+    var good = [], bad = [], seen = {};
+    for (var i = 0; i < fonts.length; i++) {
+        var ps = fonts[i];
+        if (!ps) continue;
+        var key = String(ps).toLowerCase();
+        if (seen[key]) continue;
+        seen[key] = true;
+        if (fcFontIsBad(ps, known, host, hasHost)) bad.push(ps);
+        else good.push(ps);
+    }
+    if (good.length) {
+        var items = [];
+        for (var g = 0; g < good.length; g++) {
+            items.push({ postScriptName: good[g], family: "", style: "" });
+        }
+        closeFontCheckMenu();
+        showAppPage("main");
+        setTimeout(function () {
+            $(".search_inp").val("");
+            if ($(".fontlist_search").is(":visible")) seacher_start("");
+            for (var ei = 0; ei < items.length; ei++) expandBarOfLocatedFont(items[ei]);
+            if (typeof locateMultipleCurrentFonts === "function") locateMultipleCurrentFonts(items);
+            else locateFontInList(good[0]);
+        }, 80);
+    }
+    if (bad.length) {
+        var names = [];
+        for (var b = 0; b < bad.length; b++) names.push(psToDisplayName(bad[b], known));
+        var tip = bad.length === 1 ? "「" + names[0] + "」" : names.join("、");
+        showToast(tip + "未安装 / 不在字体库中", "warn");
+    } else if (!good.length) {
+        showToast("这个图层没有可定位的字体", "warn");
+    }
 }
 
 // ---------- 字体内部剪贴板：把某个图层的字体复制到另一个图层 ----------
@@ -591,19 +920,14 @@ function fcResetSelectionState() {
     g_fcPrevSelIds = "";
 }
 
-// 同步某一行图层的可见性图标与「已隐藏」标记
+// 同步某一行图层的可见性图标
 function setLayerRowVisibleUI($row, visible) {
     if (!$row || !$row.length) return;
     var $ic = $row.find('.fc_act[data-act="vis"]');
     if (visible) $ic.removeClass("fa-eye-slash").addClass("fa-eye");
     else $ic.removeClass("fa-eye").addClass("fa-eye-slash");
-    var $meta = $row.find(".fc_lfonts");
-    var $hid = $meta.find(".fc_hidden");
-    if (visible) {
-        $hid.remove();
-    } else if (!$hid.length) {
-        $meta.append('<span class="fc_hidden">已隐藏</span>');
-    }
+    var $hid = $row.find(".fc_lfonts .fc_hidden");
+    if ($hid.length) $hid.remove();
 }
 
 // Esc：字体检测页里取消「全选文字图层」，恢复之前选中的图层
@@ -634,6 +958,7 @@ $(document).on("click", ".fc_act", function (e) {
             if (st !== "1" && st !== "0") { showToast("无法切换该图层的可见性（可能已被锁定）", "warn"); return; }
             var nowVis = st === "1" ? 1 : 0;
             setLayerRowVisibleUI($row, nowVis === 1);
+            g_fcPanelVis[String(lid)] = nowVis;
         });
         return;
     }
@@ -648,17 +973,9 @@ $(document).on("click", ".fc_act", function (e) {
     }
     if (act === "find") {
         if (!fonts.length) { showToast("这个图层没有可定位的字体", "warn"); return; }
-        locateFontInList(fonts[0]);
+        fcLocateLayerFonts(fonts);
         return;
     }
-});
-
-// 点击图层行里的字体标签 → 在字体列表中定位这个字体
-$(document).on("click", ".fc_lf", function (e) {
-    e.stopPropagation();
-    var ps = $(this).attr("data-ps");
-    if (!ps) return;
-    locateFontInList(ps);
 });
 
 // 点击行 → 在 Photoshop 中独显并选中对应图层。
@@ -668,9 +985,8 @@ $(document).on("click", ".fc_layer", function (e) {
     var $row = $(this);
     var lid = parseInt($row.attr("data-lid"), 10);
     if (!lid || isNaN(lid)) return;
-    // 手动点行：不再算「全选」状态
+    // 手动点行：不再算「全选」状态（原选中快照保留，取消时还原）
     g_fcAllSel = false;
-    g_fcPrevSelIds = "";
 
     if (e.ctrlKey || e.metaKey) {
         // Ctrl/Cmd：切换这一行
@@ -698,14 +1014,16 @@ $(document).on("click", ".fc_layer", function (e) {
     });
     if (!ids.length) { fcRestoreLayers(); return; }
 
-    fcIsolateLayers(ids, function () {
-        if (ids.length === 1) {
-            cs.evalScript("ps_selectLayerById(" + ids[0] + ")", function (r) {
-                if (String(r) !== "1") showToast("无法选中该图层（可能已锁定或隐藏）", "warn");
-            });
-        } else {
-            cs.evalScript("ps_selectLayersByIds('" + ids.join(",") + "')", function () { });
-        }
+    fcCapturePrevSelAsync(function () {
+        fcIsolateLayers(ids, function () {
+            if (ids.length === 1) {
+                cs.evalScript("ps_selectLayerById(" + ids[0] + ")", function (r) {
+                    if (String(r) !== "1") showToast("无法选中该图层（可能已锁定或隐藏）", "warn");
+                });
+            } else {
+                cs.evalScript("ps_selectLayersByIds('" + ids.join(",") + "')", function () { });
+            }
+        });
     });
 });
 
@@ -745,6 +1063,11 @@ $(document).on("click", ".fc_menu_item", function () {
         if (act === "CRENAME") {
             closeFontCheckMenu();
             startCategoryRename(cid);
+            return;
+        }
+        if (act === "CMOVEUP" || act === "CMOVEDOWN") {
+            closeFontCheckMenu();
+            moveTagCategory(cid, act === "CMOVEUP" ? -1 : 1);
             return;
         }
         if (act === "CDELETE") {
@@ -801,19 +1124,25 @@ $(document).on("keydown", function (e) {
 $(document).on("scroll", function () { closeFontCheckMenu(); });
 $(window).on("blur", function () { closeFontCheckMenu(); });
 
-// 点字体统计胶囊 → 高亮下面所有用到这个字体的图层，并在 Photoshop 里同时选中它们
-// （右键还是在字体列表中定位这个字体）
+// 点字体统计胶囊：在字体库里的字体点击 → 在字体列表中定位；不在字体库的 → 高亮并选中使用它的图层。
+// 右键：在字体库里的字体 → 高亮选中使用它的图层；不在字体库的 → 尝试定位（会提示不在字体库）。
+// 字体统计胶囊：左键选中 Photoshop 里使用它的图层，右键在字体列表中定位
 $(document).on("click", ".fc_chip_loc", function (e) {
     e.stopPropagation();
-    activateLayersUsingFont($(this).attr("data-ps"));
+    var ps = $(this).attr("data-ps");
+    if (!ps) return;
+    activateLayersUsingFont(ps);
 });
 
+// 字体统计胶囊：左键选中图层；右键缺失字体打开替换面板，已收录字体则在字体列表中定位
 $(document).on("contextmenu", ".fc_chip_loc", function (e) {
     e.preventDefault();
     e.stopPropagation();
     closeFontCheckMenu();
     var ps = $(this).attr("data-ps");
-    if (ps) locateFontInList(ps);
+    if (!ps) return false;
+    if ($(this).attr("data-lib") === "0") fcOpenReplacePanel(ps);
+    else locateFontInList(ps);
     return false;
 });
 
@@ -878,7 +1207,7 @@ function jumpToDocFontFilterFromCheck() {
 
 function selectAllFontCheckLayers() {
     if (!g_fontCheckData || !g_fontCheckData.layers || !g_fontCheckData.layers.length) {
-        showToast("还没有检测到文字图层，先点「重新检测」", "warn");
+        showToast("还没有检测到文字图层，请点击「重新检测」", "warn");
         return;
     }
     // 已经全选 → 再点一次就是取消：清掉高亮，并把 Photoshop 里选中的图层恢复成全选之前的
@@ -906,7 +1235,7 @@ function selectAllFontCheckLayers() {
             var di = raw.indexOf("|");
             if (di >= 0) { detail = raw.slice(di + 1); raw = raw.slice(0, di); }
             var n = parseInt(raw, 10) || 0;
-            if (detail) console.log("[漫嵌] Photoshop 多选文字图层返回：" + raw + "（" + detail + "）");
+            if (detail) ftDebug("[漫嵌] Photoshop 多选文字图层返回：" + raw + "（" + detail + "）");
             if (n <= 0) {
                 showToast("已高亮 " + ids.length + " 个文字图层，但 Photoshop 里一个都没选中（图层可能已锁定或隐藏）", "warn");
             } else if (n < ids.length) {
@@ -947,24 +1276,26 @@ function highlightAndSelectLayerRows(rows) {
     if (!ids.length) return;
 
     // 先独显这些图层，再在 Photoshop 里同时选中它们
-    fcIsolateLayers(ids, function () {
-        cs.evalScript("ps_selectLayersByIds('" + ids.join(",") + "')", function (r) {
-            var raw = String(r === undefined || r === null ? "" : r);
-            var detail = "";
-            var di = raw.indexOf("|");
-            if (di >= 0) { detail = raw.slice(di + 1); raw = raw.slice(0, di); }
-            var n = parseInt(raw, 10) || 0;
-            if (detail) console.log("[漫嵌] Photoshop 多选图层返回：" + raw + "（" + detail + "）");
+    fcCapturePrevSelAsync(function () {
+        fcIsolateLayers(ids, function () {
+            cs.evalScript("ps_selectLayersByIds('" + ids.join(",") + "')", function (r) {
+                var raw = String(r === undefined || r === null ? "" : r);
+                var detail = "";
+                var di = raw.indexOf("|");
+                if (di >= 0) { detail = raw.slice(di + 1); raw = raw.slice(0, di); }
+                var n = parseInt(raw, 10) || 0;
+                if (detail) ftDebug("[漫嵌] Photoshop 多选图层返回：" + raw + "（" + detail + "）");
 
-            // 正常全部选中时不再给提示：左侧图层面板已高亮、插件里对应行也已高亮，足够直观；
-            // 只有「一个都没选上」或「只选上一部分」才提示原因（图层可能被锁定/隐藏/在锁定组内）
-            if (n <= 0) {
-                showToast("已高亮 " + ids.length + " 个图层，但 Photoshop 里一个都没选中（图层可能已锁定或隐藏）", "warn");
-            } else if (n < ids.length) {
-                showToast("Photoshop 里选中了 " + n + " / " + ids.length +
-                    " 个图层（其余可能被锁定、隐藏，或位于锁定的图层组内）", "warn");
-            }
+                // 正常全部选中时不再给提示：左侧图层面板已高亮、插件里对应行也已高亮，足够直观；
+                // 只有「一个都没选上」或「只选上一部分」才提示原因（图层可能被锁定/隐藏/在锁定组内）
+                if (n <= 0) {
+                    showToast("已高亮 " + ids.length + " 个图层，但 Photoshop 里一个都没选中（图层可能已锁定或隐藏）", "warn");
+                } else if (n < ids.length) {
+                    showToast("Photoshop 里选中了 " + n + " / " + ids.length +
+                        " 个图层（其余可能被锁定、隐藏，或位于锁定的图层组内）", "warn");
+                }
 
+            });
         });
     });
 }
@@ -1011,11 +1342,23 @@ function activateLayersUsingMissingFonts() {
 
 // 把给定的图层行设为「选中」状态（会清掉其它行的选中态）
 function markLayerRowsSelected(rows) {
-    // 手动选了其它行：不再处于「全选」状态（旧的全选前快照作废）
+    // 手动选了其它行：不再处于「全选」状态（保留拖动/定位前记下的原选中快照，取消时仍还原它）
     g_fcAllSel = false;
-    g_fcPrevSelIds = "";
     $(".fc_layer.fc_sel").removeClass("fc_sel");
     $(rows).addClass("fc_sel");
+}
+
+// 开始一次新的选中 / 独显互动前，记下 Photoshop 当前选中的图层（取消时还原）；
+// 如果已经处在一次互动里（已有快照或已记录原选中），沿用最早记录的原选中。
+function fcCapturePrevSelAsync(onDone) {
+    if (g_fcIsoSnap !== null || g_fcAllSel || g_fcPrevSelIds) {
+        if (typeof onDone === "function") onDone();
+        return;
+    }
+    cs.evalScript("ps_getSelectedLayerIds()", function (r) {
+        if (!g_fcPrevSelIds) g_fcPrevSelIds = String(r === undefined || r === null ? "" : r).trim();
+        if (typeof onDone === "function") onDone();
+    });
 }
 
 // ---------- 字体检测：点图层 / 字体胶囊时，让 Photoshop 里只显示对应图层（独显） ----------
@@ -1085,12 +1428,14 @@ function fcCancelSelectAll(onDone) {
     fcRestorePrevSelection(onDone);
 }
 
-// 取消独显：还原 Photoshop 图层可见性 + 清掉文字图层选中（一次 evalScript 完成，减少往返）
+// 取消独显：还原 Photoshop 图层可见性，并把 PS 选中恢复成互动前选中的图层
+// （没有记录到原选中时才清掉文字图层选中）
 function fcRestoreLayers(onDone) {
     var needCancelAll = g_fcAllSel;
     var snap = g_fcIsoSnap;
-    // 只有之前真的独显/选中过（有快照或全选过）才需要还原，避免打开面板就干扰 PS 当前选择
-    if (snap === null && !needCancelAll) {
+    var hasPrev = !!g_fcPrevSelIds;
+    // 只有之前真的独显/选中过才需要还原，避免打开面板就干扰 PS 当前选择
+    if (snap === null && !needCancelAll && !hasPrev) {
         if (typeof onDone === "function") onDone();
         return;
     }
@@ -1101,8 +1446,7 @@ function fcRestoreLayers(onDone) {
     }
     if (snap !== null) {
         cs.evalScript("ps_exitIsolation('" + snap + "')", function () {
-            if (needCancelAll) fcRestorePrevSelection(onDone);
-            else if (typeof onDone === "function") onDone();
+            fcRestorePrevSelection(onDone);
         });
     } else {
         fcRestorePrevSelection(onDone);
@@ -1114,7 +1458,7 @@ $(document).on("click", "#fontcheck_locate_layer", function () {
     var $btn = $(this);
     // 点完立即释放焦点，避免按钮看起来一直处于「激活」状态
     $btn.blur();
-    if (!g_fontCheckData) { showToast("还没有检测结果，先点「重新检测」", "warn"); return; }
+    if (!g_fontCheckData) { showToast("还没有检测结果，请点击「重新检测」", "warn"); return; }
     cs.evalScript("ps_getSelectedLayerIds()", function (r) {
         var raw = String(r === undefined || r === null ? "" : r).trim();
         if (!raw) { showToast("Photoshop 里没有选中的图层", "warn"); return; }
@@ -1134,6 +1478,8 @@ $(document).on("click", "#fontcheck_locate_layer", function () {
             return;
         }
 
+        // 记下定位前 Photoshop 里选中的图层：取消定位 / 独显时还原回它（如「而我I」）
+        if (g_fcIsoSnap === null && !g_fcAllSel && !g_fcPrevSelIds) g_fcPrevSelIds = matched.join(",");
         markLayerRowsSelected(rows);
         // 定位后让这些文字图层在 Photoshop 里独显
         fcIsolateLayers(matched);
@@ -1149,12 +1495,20 @@ $(document).on("click", "#fontcheck_locate_layer", function () {
     });
 });
 
-// 复制检测结果
-$(document).on("click", "#fontcheck_copy", function () {
-    var data = g_fontCheckData;
-    if (!data || !data.layers) return;
+// 字体检测结果导出文件名：文档名称_字体检测.txt
+function fcExportResultFileName(docName) {
+    var raw = String(docName || "").replace(/^\s+|\s+$/g, "");
+    var base = raw.replace(/\.[^.\\\/]+$/, "");
+    base = base.replace(/[\\\/:*?"<>|]+/g, "_").replace(/[. ]+$/g, "");
+    if (!base) base = "未命名";
+    return base + "_字体检测.txt";
+}
 
+// 组装导出的检测结果文本
+function fcBuildResultText(data) {
     var known = buildKnownPSMap();
+    var host = g_hostFontNames || {};
+    var hasHost = Object.keys(host).length > 0;
     var lines = [];
     lines.push("文档：" + data.docName + "（" + data.layers.length + " 个文字图层）");
 
@@ -1164,8 +1518,16 @@ $(document).on("click", "#fontcheck_copy", function () {
         for (var j = 0; j < fs.length; j++) usage[fs[j]] = (usage[fs[j]] || 0) + 1;
     }
     var fontList = [];
-    for (var k in usage) fontList.push(psToDisplayName(k, known) + " × " + usage[k]);
+    var badList = [];
+    for (var k in usage) {
+        if (!usage.hasOwnProperty(k)) continue;
+        var label = psToDisplayName(k, known);
+        fontList.push(label + " × " + usage[k]);
+        var key = String(k).toLowerCase();
+        if (!known[key] || (hasHost && !host[key])) badList.push(label);
+    }
     if (fontList.length) lines.push("字体：" + fontList.join("、"));
+    if (badList.length) lines.push("缺失/未收录：" + badList.join("、"));
     lines.push("");
 
     for (var n = 0; n < data.layers.length; n++) {
@@ -1174,14 +1536,58 @@ $(document).on("click", "#fontcheck_copy", function () {
         var lf = ly.fonts || [];
         for (var m = 0; m < lf.length; m++) names.push(psToDisplayName(lf[m], known));
         var sz = formatLayerSizes(ly);
-        lines.push((n + 1) + ". " + (ly.path ? ly.path + " / " : "") + ly.name +
+        var showPath = fcDisplayPath(ly.path);
+        lines.push((n + 1) + ". " + (showPath ? showPath + " / " : "") + ly.name +
             " → " + (names.length ? names.join(", ") : "（无字体信息）") +
-            (sz ? "（" + sz + "）" : "") +
-            (ly.visible === false ? "［已隐藏］" : ""));
+            (sz ? "（" + sz + "）" : ""));
     }
+    return lines.join("\r\n");
+}
 
-    var text = lines.join("\n");
-    if (!copyTextToClipboard(text)) {
-        showToast("复制失败，请手动选择文本", "warn");
+// 导出检测结果：文档名称_字体检测.txt，保存对话框默认打开桌面文件夹
+$(document).on("click", "#fontcheck_copy", function () {
+    var data = g_fontCheckData;
+    if (!data || !data.layers) { showToast("还没有检测结果", "warn"); return; }
+    var text = fcBuildResultText(data);
+    var fileName = fcExportResultFileName(data.docName);
+    var desk = "";
+    try { desk = (typeof ftDesktopDir === "function") ? ftDesktopDir() : ""; } catch (eDesk) { desk = ""; }
+    var path = "";
+    var hasDlg = false;
+    try { hasDlg = !!(window.cep && window.cep.fs && typeof window.cep.fs.showSaveDialogEx === "function"); } catch (e0) { hasDlg = false; }
+    if (hasDlg) {
+        var r = null;
+        try {
+            r = window.cep.fs.showSaveDialogEx("导出字体检测结果", desk, ["txt"], fileName);
+        } catch (eDlg) {
+            showToast("打开保存对话框失败：" + eDlg, "warn");
+            return;
+        }
+        if (!r || (r.err !== undefined && r.err !== 0 && r.err !== 8)) {
+            if (r && r.err !== undefined && r.err !== 0 && r.err !== 8) showToast("选择导出位置失败：" + r.err, "warn");
+            return;
+        }
+        var d = r.data;
+        path = Object.prototype.toString.call(d) === "[object Array]" ? String(d[0] || "") : String(d || "");
+        if (!path) return;
+    } else {
+        if (!desk) { showToast("找不到桌面文件夹", "error"); return; }
+        path = desk.replace(/\\/g, "/").replace(/\/+$/, "") + "/" + fileName;
     }
+    if (!/\.txt$/i.test(path)) path += ".txt";
+    var saved = false;
+    try {
+        if (typeof require === "function") {
+            require("fs").writeFileSync(path, text, "utf8");
+            saved = true;
+        }
+    } catch (eW) { saved = false; }
+    if (!saved) {
+        try {
+            var wr = window.cep.fs.writeFile(path, text, "UTF-8");
+            if (wr && wr.err === 0) saved = true;
+        } catch (eW2) { saved = false; }
+    }
+    if (!saved) { showToast("导出结果失败：无法写入文件", "error"); return; }
+    showToast("已导出 " + fileName);
 });

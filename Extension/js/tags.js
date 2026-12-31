@@ -10,6 +10,7 @@
 // ========== 标签大类（语言 / 自定义 / 用户新建） ==========
 // 每个大类对应字体上的一个字段（tags_lang / tags_user / tags_c1 …），
 // 保存到 settings.json 的 tagGroups 里，右键可重命名 / 隐藏 / 删除（语言大类锁定）。
+var g_tagGroupsInitialized = false;
 
 // 不再自动生成语言 / 漫画等标签；「功能」栏的标签全部由用户右键手动添加 / 删除
 var BUILTIN_LANG_TAGS = [];
@@ -18,11 +19,19 @@ function isBuiltinLangTag(name) {
     return BUILTIN_LANG_TAGS.indexOf(name) !== -1;
 }
 
-// 主界面只保留「功能」栏，标签由用户自己维护
+// 默认标签大类：语言 / 厂商 / 自定义（每个大类都可以显示或隐藏，也可以改名/删除/新建）
 function defaultTagGroups() {
     return [
         {
-            id: "la", name: "功能", field: "tags_lang", locked: true,
+            id: "la", name: "语言", field: "tags_lang", locked: true, visible: true,
+            tags: [], order: [], hidden: [], hiddenBar: false
+        },
+        {
+            id: "vendor", name: "厂商", field: "tags_vendor", locked: true, visible: true,
+            tags: [], order: [], hidden: [], hiddenBar: false
+        },
+        {
+            id: "us", name: "自定义", field: "tags_user", locked: false, visible: true,
             tags: [], order: [], hidden: [], hiddenBar: false
         }
     ];
@@ -37,24 +46,70 @@ function cleanTagArray(arr) {
     return out;
 }
 
-// 只保留「功能」栏：读取用户右键添加并保存下来的标签；第一次升级时清掉旧版自动生成的标签
+// 读取标签大类配置：新格式保留用户新建/删除/显示隐藏状态；旧格式把「功能」标签迁移到「自定义」
 function readTagGroupsFromSettings(s) {
-    var groups = defaultTagGroups();
-    var la = groups[0];
-    if (s && s.funcBarCleaned) {
-        var oldLa = $.isArray(s.tagGroups) ? findTagGroupIn(s.tagGroups, "la") : null;
-        var legacyHidden = (s.hiddenTags && typeof s.hiddenTags === "object") ? cleanTagArray(s.hiddenTags.lang) : [];
-        if (oldLa) {
-            // 正常路径：settings.json 的 tagGroups 里的 la 配置（tags / order / hidden）
-            la.tags = $.isArray(oldLa.tags) ? cleanTagArray(oldLa.tags) : cleanTagArray(s.langTags);
-            la.order = $.isArray(oldLa.order) ? cleanTagArray(oldLa.order) : cleanTagArray(s.langOrder);
-            la.hidden = $.isArray(oldLa.hidden) ? cleanTagArray(oldLa.hidden) : legacyHidden;
-        } else {
-            // 兼容只有旧字段的 settings.json：功能标签配置仍从 langTags / langOrder / hiddenTags.lang 恢复
-            la.tags = cleanTagArray(s.langTags);
-            la.order = cleanTagArray(s.langOrder);
-            la.hidden = legacyHidden;
+    function cleanArr(v) { return $.isArray(v) ? cleanTagArray(v) : []; }
+    function normGroup(src) {
+        if (!src || typeof src !== "object") return null;
+        var id = String(src.id || "");
+        if (!id) return null;
+        var name = $.trim(String(src.name || "")) || id;
+        var field = String(src.field || ("tags_" + id));
+        var locked = (field === "tags_lang" || field === "tags_vendor");
+        var visible = (src.visible !== undefined) ? !!src.visible : !src.hiddenBar;
+        return {
+            id: id,
+            name: name,
+            field: field,
+            locked: locked,
+            visible: visible,
+            tags: cleanArr(src.tags),
+            order: cleanArr(src.order),
+            hidden: cleanArr(src.hidden),
+            hiddenBar: !visible
+        };
+    }
+
+        if (s && Number(s.tagSchemaVersion) >= 2 && $.isArray(s.tagGroups)) {
+        var out = [];
+        for (var i = 0; i < s.tagGroups.length; i++) {
+            var ng = normGroup(s.tagGroups[i]);
+            if (ng) out.push(ng);
         }
+        // 新版本允许用户把大类全部删完，保留空数组，不再自动补回默认分类
+        return out;
+    }
+
+    // 旧版（v1）：只有「功能」大类（id=la, tags_lang）+ 可能残留的「自定义」
+    var groups = defaultTagGroups();
+    var us = groups[2];
+    function mergeToUs(arr, orderArr) {
+        arr = cleanTagArray(arr);
+        for (var a = 0; a < arr.length; a++) {
+            if (arr[a] === "已收藏" || arr[a] === "未收藏") continue;
+            if (us.tags.indexOf(arr[a]) === -1) us.tags.push(arr[a]);
+        }
+        orderArr = cleanTagArray(orderArr);
+        for (var o = 0; o < orderArr.length; o++) {
+            if (us.order.indexOf(orderArr[o]) === -1) us.order.push(orderArr[o]);
+        }
+    }
+    if (s && $.isArray(s.tagGroups)) {
+        var oldLa = findTagGroupIn(s.tagGroups, "la");
+        var oldUs = findTagGroupIn(s.tagGroups, "us");
+        if (oldLa) mergeToUs(oldLa.tags, oldLa.order);
+        if (oldUs) mergeToUs(oldUs.tags, oldUs.order);
+        // 旧版用户自建大类（如果存在）也保留
+        for (var g = 0; g < s.tagGroups.length; g++) {
+            var raw = s.tagGroups[g];
+            if (!raw || raw.id === "la" || raw.id === "us" || raw.id === "vendor") continue;
+            var extra = normGroup(raw);
+            if (extra) groups.push(extra);
+        }
+    }
+    if (s) {
+        mergeToUs(s.langTags, s.langOrder);
+        mergeToUs(s.customTags, s.userOrder);
     }
     return groups;
 }
@@ -67,20 +122,26 @@ function findTagGroupIn(groups, id) {
 }
 
 function ensureTagGroups() {
-    // 只保留一个「功能」栏：不自动生成任何标签，但保留用户手动添加的标签
-    if (!$.isArray(g_settings.tagGroups)) g_settings.tagGroups = [];
-    var la = findTagGroupIn(g_settings.tagGroups, "la");
-    if (!la) la = defaultTagGroups()[0];
-    la.id = "la";
-    la.name = "功能";
-    la.field = "tags_lang";
-    la.locked = true;
-    if (!$.isArray(la.tags)) la.tags = [];
-    if (!$.isArray(la.order)) la.order = [];
-    // 已删除「隐藏标签」功能：清掉旧数据里被隐藏的标签，全部正常显示
-    la.hidden = [];
-    la.hiddenBar = false;
-    g_settings.tagGroups = [la];
+    // 首次启动初始化默认大类；用户把大类全部删光后保持空数组，不再补回默认分类
+    if (!$.isArray(g_settings.tagGroups) || (!g_settings.tagGroups.length && !g_tagGroupsInitialized)) {
+        g_settings.tagGroups = defaultTagGroups();
+        g_tagGroupsInitialized = true;
+    }
+    var groups = g_settings.tagGroups;
+    for (var i = 0; i < groups.length; i++) {
+        var g = groups[i];
+        if (!g) continue;
+        if (!g.id) g.id = "c" + (i + 1);
+        if (!g.name) g.name = g.id;
+        if (!g.field) g.field = "tags_" + g.id;
+        g.locked = (g.field === "tags_lang" || g.field === "tags_vendor");
+        if (typeof g.visible !== "boolean") g.visible = !g.hiddenBar;
+        if (!$.isArray(g.tags)) g.tags = [];
+        if (!$.isArray(g.order)) g.order = [];
+        if (!$.isArray(g.hidden)) g.hidden = [];
+        g.hidden = [];
+        g.hiddenBar = !g.visible;
+    }
     return g_settings.tagGroups;
 }
 
@@ -91,40 +152,8 @@ var g_dropEmptyUserGroupDone = false;
 var g_fontsLoadedOnce = false;      // 字体列表是否已经读过一遍（读过才能判断标签有没有被用过）
 
 function dropEmptyLegacyUserGroup() {
-    if (g_dropEmptyUserGroupDone) return;
-    // 字体还没读到，判断不了字体上有没有标签，等下一轮再试
-    if (!g_fontsLoadedOnce) return;
-    if (typeof fontages === "undefined" || !fontages || !$.isArray(fontages.list)) return;
-
-    var idx = -1;
-    for (var i = 0; i < g_settings.tagGroups.length; i++) {
-        if (g_settings.tagGroups[i].id === "us") { idx = i; break; }
-    }
-    if (idx === -1) { g_dropEmptyUserGroupDone = true; return; }
-
-    var grp = g_settings.tagGroups[idx];
-    g_dropEmptyUserGroupDone = true;                       // 只判断一次，避免反复扫描字体
-    if (grp.hiddenBar) return;                             // 用户自己隐藏过，说明是主动留着的
-    if (grp.tags && grp.tags.length) return;
-    if (grp.order && grp.order.length) return;
-
-    var used = false;
-    eachFont(function (f) {
-        if (used) return;
-        var arr = f.tags_user;
-        if (arr && arr.length) used = true;
-    });
-    if (used) return;
-
-    g_settings.tagGroups.splice(idx, 1);
-    g_settings.customTags = [];
-    g_settings.userOrder = [];
-    if (g_settings.hiddenTags && typeof g_settings.hiddenTags === "object") g_settings.hiddenTags.user = [];
-    saveSettings();
-
-    // 主界面那一栏和设置页里的那一块一起去掉
-    ensureCategoryBars();
-    renderTagManage();
+    // 新版默认保留「自定义」大类（即使暂时为空，也可以显示 / 隐藏）
+    g_dropEmptyUserGroupDone = true;
 }
 
 function tagGroupById(id) {
@@ -218,30 +247,11 @@ function nextCategoryName() {
     return base + " " + n;
 }
 
-// 「语言」这个内置大类始终占一个标签栏位置，即使暂时没有标签也显示
-var g_builtinCategoryIds = null;
-
-function categoryAlwaysVisible(id) {
-    if (!g_builtinCategoryIds) {
-        g_builtinCategoryIds = {};
-        var defs = defaultTagGroups();
-        for (var i = 0; i < defs.length; i++) g_builtinCategoryIds[defs[i].id] = true;
-    }
-    return !!g_builtinCategoryIds[id];
-}
-
-// 一个大类当前有没有真实标签（只有占位「无」算没有）
-function categoryHasTags(id) {
-    var pool = poolOfGroup(id) || [];
-    for (var i = 0; i < pool.length; i++) {
-        if (pool[i] && pool[i] !== "无") return true;
-    }
-    return false;
-}
-
-// 主界面是否要显示这一栏：有标签，或者是内置大类
+// 主界面是否要显示这一栏：由大类自己的「显示」开关决定（默认显示，即使暂时没有标签）
 function categoryShowsOnBar(id) {
-    return categoryHasTags(id) || categoryAlwaysVisible(id);
+    var g = tagGroupById(id);
+    if (!g) return false;
+    return g.visible !== false && !g.hiddenBar;
 }
 
 // 主界面直接显示几个标签大类（这个数量不含「收藏」栏），超过就收进「更多」
@@ -309,7 +319,7 @@ function applyCategoryBarLimit() {
         if (!$bar.length) continue;
 
         if (!categoryShowsOnBar(g.id)) {
-            $bar.addClass("bar-empty").removeClass("bar-collapsed");
+            $bar.removeClass("bar-empty bar-collapsed").addClass("hide");
             continue;
         }
         $bar.removeClass("bar-empty");
@@ -493,19 +503,6 @@ function sortTagsByOrder(bar, list) {
     return known.concat(unknown);
 }
 
-// 标签栏元素 → 大类简写（la / us / c1 … / fv）
-function barNameOfBarEl(el) {
-    var node = el;
-    while (node && node !== document) {
-        if (node.className && String(node.className).indexOf("chosebar") !== -1) {
-            if (node.id === "bar_fav") return "fv";
-            return categoryKindOfBarId(node.id);
-        }
-        node = node.parentNode;
-    }
-    return "";
-}
-
 // 把已保存的顺序直接套用到现成的标签栏上（不重绘，避免丢失当前勾选状态）
 function applyOrderToBar(barName) {
     if (barName === "fv") return;
@@ -544,6 +541,7 @@ function addTagToBar(bar, name) {
         return;
     }
     if (!tagFieldOfBar(bar)) return;   // 大类不存在（例如刚被删除）
+    if (!ensureTagCategoryOperable(bar)) return;
 
     var pool = tagPoolOfBar(bar);
     var extra = extraTagsOfBar(bar);
@@ -555,6 +553,7 @@ function addTagToBar(bar, name) {
     }
 
     extra.push(name);
+    ftOrderTagLast(tagGroupById(bar), name);
     saveSettings();
     tagFliter_barRefur();
     reloadChooserBar(true);
@@ -564,6 +563,7 @@ function addTagToBar(bar, name) {
 function removeTagEverywhere(bar, name) {
     var field = tagFieldOfBar(bar);
     if (!field) return 0;
+    if (!ensureTagCategoryOperable(bar)) return 0;
     var count = 0;
 
     (function walk(list) {
@@ -611,6 +611,11 @@ function renderTagManage() {
     ensureTagGroups();
     var $wrap = $(".tagmanage");
     if (!$wrap.length) return;
+    // 只有当前处于设置页 / 筛选栏设置页时才真正渲染；其它页面直接跳过（进入对应页面时会再次调用）
+    if (typeof currentAppPage === "function") {
+        var curPage = currentAppPage();
+        if (curPage !== "settings" && curPage !== "filtersettings") return;
+    }
 
     var groups = g_settings.tagGroups;
 
@@ -627,7 +632,8 @@ function renderTagManage() {
         }
         spool = sortTagsByOrder(sg.id, spool);
         pools[sg.id] = spool;
-        sigParts.push(sg.id + "\u0001" + sg.name + "\u0001" + spool.join("\u0002"));
+        sigParts.push(sg.id + "\u0001" + sg.name + "\u0001" + (sg.visible !== false ? "1" : "0") +
+            "\u0001" + spool.join("\u0002"));
     }
     var sig = sigParts.join("\u0003");
     if (sig === g_lastTagManageSig && $wrap.children(".tm_group").length === groups.length) return;
@@ -640,22 +646,45 @@ function renderTagManage() {
         if (!$group.length) {
             $group = $('<div class="tm_group"></div>').attr("data-bar", g.id);
             $group.append(
-                '<div class="tm_row">' +
+                '<div class="tm_head_row">' +
                 '<span class="tm_gname"></span>' +
-                '<input type="text" class="cook_inp tm_inp" placeholder="输入功能名称，回车添加" />' +
+                '<span class="tm_head_acts">' +
+                '<button type="button" class="tm_vis" title="在主界面显示 / 隐藏该大类"><i class="fa fa-toggle-on"></i></button>' +
+                '<button type="button" class="tm_scan" title="将该大类的所有字体标签置为「无」（点两次确认）"><i class="fa fa-refresh"></i></button>' +
+                '<button type="button" class="tm_delcat" title="删除这个大类（点两次确认）"><i class="fa fa-trash-o"></i></button>' +
+                '</span>' +
+                '</div>' +
+                '<div class="tm_row">' +
+                '<input type="text" class="cook_inp tm_inp" placeholder="输入标签名称，回车添加" />' +
                 '<button class="rito-button tm_add" title="添加标签"><i class="fa fa-plus"></i> 添加</button>' +
                 '</div>' +
                 '<div class="tm_list"></div>'
             );
             $group.find(".tm_inp").attr("data-bar", g.id);
             $group.find(".tm_add").attr("data-bar", g.id);
+            $group.find(".tm_vis,.tm_scan,.tm_delcat").attr("data-bar", g.id);
             // 插在提示文字之前，保持「先有的大类在前」
             var $anchor = $wrap.children(".tm_hint");
             if ($anchor.length) $group.insertBefore($anchor);
             else $wrap.append($group);
         }
+        var isHidden = g.visible === false || g.hiddenBar;
+        $group.toggleClass("cat-hidden", isHidden);
         $group.find(".tm_gname").text(g.name + ":");
-        $group.find(".tm_gname").attr("title", "双击改名，右键可「重命名 / 删除」");
+        $group.find(".tm_gname").attr("title", g.locked ? "固定名称，不能修改" : "双击改名，右键可「重命名 / 删除」");
+        var $delcat = $group.find(".tm_delcat");
+        $delcat.attr("data-bar", g.id)
+            .attr("title", "删除这个大类（点两次确认）")
+            .removeClass("confirm");
+        // 每个大类标题右侧（眼睛右边）都有重置按钮：点击两次确认后把该大类在所有字体上的标签置为「无」
+        $group.find(".tm_scan").removeClass("hide confirm")
+            .attr("data-bar", g.id)
+            .attr("title", "将「" + g.name + "」的所有字体标签置为「无」（点两次确认）");
+        var $vis = $group.find(".tm_vis");
+        $vis.attr("data-bar", g.id)
+            .attr("title", isHidden ? "已隐藏，点击显示" : "显示中，点击隐藏")
+            .toggleClass("off", isHidden)
+            .find("i").attr("class", isHidden ? "fa fa-eye-slash" : "fa fa-eye");
 
         var $list = $group.find(".tm_list");
         $list.empty();
@@ -675,7 +704,14 @@ function renderTagManage() {
             $list.append($chip);
             shown++;
         }
-        if (!shown) $list.append('<span class="tm_empty">还没有标签，在上方输入名称添加</span>');
+        if (!shown) $list.addClass("is-empty");
+        else $list.removeClass("is-empty");
+    }
+
+    // 按设置里的大类顺序重排 DOM，确保新建语言 / 厂商置顶时立即生效
+    for (var ordb = 0; ordb < groups.length; ordb++) {
+        var $og = $wrap.children('.tm_group[data-bar="' + groups[ordb].id + '"]');
+        if ($og.length) $wrap.append($og);
     }
 
     // 删掉已经没有对应大类的块
@@ -721,6 +757,7 @@ function createTagCategory(name) {
         name: name,
         field: "tags_" + id,
         locked: false,
+        visible: true,
         tags: [],
         order: [],
         hidden: [],
@@ -741,11 +778,74 @@ function createTagCategory(name) {
     return group;
 }
 
+// 按类型新建大类：lang=语言、vendor=厂商（固定名称 + 支持扫描）、custom=自定义
+function createTagCategoryTyped(kind) {
+    ensureTagGroups();
+    if (kind === "lang" || kind === "vendor") {
+        var field = kind === "lang" ? "tags_lang" : "tags_vendor";
+        var fixedName = kind === "lang" ? "语言" : "厂商";
+        var exist = null;
+        for (var i = 0; i < g_settings.tagGroups.length; i++) {
+            if (g_settings.tagGroups[i].field === field) { exist = g_settings.tagGroups[i]; break; }
+        }
+        if (exist) {
+            showToast("已经有「" + fixedName + "」分类了", "warn");
+            return null;
+        }
+        var id = (kind === "lang") ? "la" : "vendor";
+        if (findTagGroupIn(g_settings.tagGroups, id)) id = nextCategoryId();
+        var group = {
+            id: id,
+            name: fixedName,
+            field: field,
+            locked: true,
+            visible: true,
+            tags: [],
+            order: [],
+            hidden: [],
+            hiddenBar: false
+        };
+        var insertAt = 0;
+        if (kind === "vendor") {
+            // 厂商排在语言后面；若没有语言，则厂商排最前面
+            insertAt = g_settings.tagGroups.length;
+            for (var li = 0; li < g_settings.tagGroups.length; li++) {
+                if (g_settings.tagGroups[li].field === "tags_lang") { insertAt = li + 1; break; }
+            }
+        }
+        g_settings.tagGroups.splice(insertAt, 0, group);
+        // 语言、厂商固定排在所有大类最前面，顺序为：语言、厂商
+        (function () {
+            var langG = null, vendorG = null, rest = [];
+            var list = g_settings.tagGroups || [];
+            for (var k = 0; k < list.length; k++) {
+                if (list[k].field === "tags_lang") langG = list[k];
+                else if (list[k].field === "tags_vendor") vendorG = list[k];
+                else rest.push(list[k]);
+            }
+            g_settings.tagGroups = (langG ? [langG] : []).concat(vendorG ? [vendorG] : []).concat(rest);
+        })();
+        eachFont(function (f) { if (!$.isArray(f[field])) f[field] = []; });
+        saveSettings();
+        nowSave();
+        tagFliter_barRefur();
+        ensureCategoryBars();
+        reloadChooserBar(true);
+        renderTagManage();
+        if (typeof refWindowSize === "function") refWindowSize();
+        // 新建语言 / 厂商大类时立即从字体文件扫描一次标签
+        try { scanCategoryTags(group.id); } catch (eScanNew) { }
+        return group;
+    }
+    var g = createTagCategory(nextCategoryName());
+    return g;
+}
+
 function renameTagCategory(id, newName) {
     var g = tagGroupById(id);
     if (!g) return false;
     if (g.locked) {
-        showToast("「" + g.name + "」是固定大类，不能改名", "warn");
+        showToast("「" + g.name + "」是固定名称，不能修改", "warn");
         return false;
     }
     newName = $.trim(newName || "");
@@ -770,10 +870,6 @@ function renameTagCategory(id, newName) {
 function deleteTagCategory(id) {
     var g = tagGroupById(id);
     if (!g) return;
-    if (g.locked) {
-        showToast("「" + g.name + "」是固定大类，不能删除", "warn");
-        return;
-    }
 
     var count = 0;
     eachFont(function (f) {
@@ -786,11 +882,13 @@ function deleteTagCategory(id) {
         if (g_settings.tagGroups[i] === g) g_settings.tagGroups.splice(i, 1);
     }
 
+    syncCategoryBarHiddenSetting();
     saveSettings();
     nowSave();
     tagFliter_barRefur();
     reloadChooserBar(true);
     renderTagManage();
+    if (typeof applyFilterDisplayOptions === "function") applyFilterDisplayOptions();
     if (typeof refWindowSize === "function") refWindowSize();
 }
 
@@ -805,45 +903,16 @@ function eachFont(fn) {
     })(fontages.list);
 }
 
-// 大类标题的右键菜单
-function openCategoryMenu(x, y, id) {
-    closeFontCheckMenu();
-    var g = tagGroupById(id);
-    if (!g) return;
-
-    var items = [];
-    if (!g.locked) {
-        items.push({ act: "CRENAME", icon: "fa-pencil", text: "重命名大类" });
-        items.push({ sep: true });
-        items.push({ act: "CDELETE", icon: "fa-trash-o", text: "删除这个大类（连标签一起清除）" });
-    } else {
-        items.push({ act: "CLOCKED", icon: "fa-lock", text: "「" + g.name + "」是固定大类" });
-    }
-
-    var html = [];
-    for (var i = 0; i < items.length; i++) {
-        var it = items[i];
-        if (it.sep) { html.push('<div class="fc_menu_sep"></div>'); continue; }
-        html.push('<div class="fc_menu_item" data-act="' + it.act + '">' +
-            '<i class="fa ' + it.icon + '"></i><span>' + escapeHtml(it.text) + "</span></div>");
-    }
-
-    var $menu = $('<div class="fc_menu tag_menu cat_menu"></div>').html(html.join(""));
-    $("body").append($menu);
-    var w = $menu.outerWidth(), h = $menu.outerHeight();
-    $menu.css({
-        left: Math.max(2, Math.min(x, window.innerWidth - w - 4)) + "px",
-        top: Math.max(2, Math.min(y, window.innerHeight - h - 4)) + "px"
-    });
-    $menu.data("cat", id);
-}
-
 // 大类名称的内联改名（回车确认、Esc 取消）
 function startCategoryRename(id) {
     var g = tagGroupById(id);
     if (!g) return;
     if (g.locked) {
-        showToast("「" + g.name + "」是固定大类，不能改名", "warn");
+        showToast("「" + g.name + "」是固定名称，不能修改", "warn");
+        return;
+    }
+    if (g.visible === false || g.hiddenBar) {
+        showToast("该大类已隐藏，请先显示再操作", "warn");
         return;
     }
 
@@ -856,8 +925,35 @@ function startCategoryRename(id) {
     }
 
     var $inp = $('<input type="text" class="tm_cat_rename" />').val(g.name);
+    // 锁定卡片当前宽高，同时让改名输入框绝对定位覆盖在标题上，不把下方内容往下挤
+    var origH = $group[0].style.height || "";
+    var origW = $group[0].style.width || "";
+    var origBoxSizing = $group[0].style.boxSizing || "";
+    var rect0 = null;
+    try { rect0 = $group[0].getBoundingClientRect(); } catch (eRect0) { rect0 = null; }
+    if (rect0 && rect0.height > 0) {
+        $group[0].style.boxSizing = "border-box";
+        $group[0].style.height = rect0.height + "px";
+    }
+    if (rect0 && rect0.width > 0) $group[0].style.width = rect0.width + "px";
+    var nameRect = null;
+    var headRow = $group.find(".tm_head_row")[0];
+    var headRect = null;
+    try { nameRect = $group.find(".tm_gname")[0].getBoundingClientRect(); } catch (eNR) { nameRect = null; }
+    try { headRect = headRow ? headRow.getBoundingClientRect() : null; } catch (eHR) { headRect = null; }
+    function restoreBox() {
+        $group[0].style.height = origH;
+        $group[0].style.width = origW;
+        $group[0].style.boxSizing = origBoxSizing;
+    }
     $name.addClass("hide");
     $inp.insertAfter($name);
+    if (nameRect) {
+        $inp.css({ width: Math.max(56, Math.min(190, Math.round(nameRect.width + 18))) + "px" });
+    }
+    if (headRect && headRect.height > 0) {
+        $inp.css({ height: Math.round(headRect.height) + "px" });
+    }
 
     var done = false;
     function finish(commit) {
@@ -868,6 +964,7 @@ function startCategoryRename(id) {
             done = true;
             $inp.remove();
             $name.removeClass("hide");
+            restoreBox();
             return;
         }
         // 大类名称不能重复：留着重命名框，改好再回车
@@ -882,6 +979,7 @@ function startCategoryRename(id) {
         done = true;
         $inp.remove();
         $name.removeClass("hide");
+        restoreBox();
         renameTagCategory(id, val);
     }
 
@@ -909,6 +1007,7 @@ function tagChipOf(bar, tag) {
 // 右键菜单：重命名 / 删除
 function openTagMenu(x, y, bar, tag) {
     closeFontCheckMenu();
+    if (!ensureTagCategoryOperable(bar)) return;
 
     var items = [
         { act: "RENAME", icon: "fa-pencil", text: "重命名" },
@@ -941,6 +1040,7 @@ function renameTagEverywhere(bar, oldName, newName) {
     oldName = $.trim(oldName || "");
     newName = $.trim(newName || "");
     if (!oldName || !newName || oldName === newName) return 0;
+    if (!ensureTagCategoryOperable(bar)) return 0;
     if (newName === "无") {
         showToast("「无」是保留名称，不能用作标签", "warn");
         return 0;
@@ -1011,8 +1111,8 @@ function armTagMenuItem($menu, $item, act, tag) {
     $span.text(act === "CATDELETE" ? "再点一次确认删除大类" : "再点一次确认删除");
 
     showToast(act === "CATDELETE"
-        ? ("再点一次将删除大类「" + tag + "」，该大类下所有标签和字体上的对应内容都会被清除")
-        : ("再点一次将删除标签「" + tag + "」，字体上的这个标签也会被清除"), "warn");
+        ? ("再点一次确认删除「" + tag + "」大类")
+        : ("再点一次确认删除标签「" + tag + "」"), "error");
 
     g_tagMenuArmTimer = setTimeout(function () {
         g_tagMenuArmTimer = null;
@@ -1022,6 +1122,7 @@ function armTagMenuItem($menu, $item, act, tag) {
 
 // 在设置页的标签上直接改名（回车确认、Esc 取消）
 function startTagRename(bar, tag) {
+    if (!ensureTagCategoryOperable(bar)) return;
     var $chip = tagChipOf(bar, tag);
     if (!$chip.length) return;
 
@@ -1030,6 +1131,23 @@ function startTagRename(bar, tag) {
 
     var $name = $chip.find(".tm_name");
     var $inp = $('<input type="text" class="tm_rename" />').val(tag);
+    // 锁定标签胶囊当前宽高，输入框出现 / 消失时不改变面板尺寸
+    var chipEl = $chip[0];
+    var origW = chipEl.style.width || "";
+    var origH = chipEl.style.height || "";
+    var origBS = chipEl.style.boxSizing || "";
+    var rect0 = null;
+    try { rect0 = chipEl.getBoundingClientRect(); } catch (eRect0) { rect0 = null; }
+    if (rect0 && rect0.width > 0 && rect0.height > 0) {
+        chipEl.style.boxSizing = "border-box";
+        chipEl.style.width = rect0.width + "px";
+        chipEl.style.height = rect0.height + "px";
+    }
+    function restoreChipBox() {
+        chipEl.style.width = origW;
+        chipEl.style.height = origH;
+        chipEl.style.boxSizing = origBS;
+    }
     $name.addClass("hide");
     $chip.addClass("renaming").append($inp);
 
@@ -1037,6 +1155,7 @@ function startTagRename(bar, tag) {
         $inp.remove();
         $chip.removeClass("renaming");
         $name.removeClass("hide");
+        restoreChipBox();
     }
 
     var done = false;
@@ -1085,6 +1204,560 @@ function startTagRename(bar, tag) {
 }
 
 
+// 跟手的「幽灵块」：克隆一个标签贴在鼠标上，让拖动更有实体感
+function dragSortGhost(d, e) {
+    var r = d.item.getBoundingClientRect();
+    var cs = window.getComputedStyle(d.item);
+    var g = d.item.cloneNode(true);
+
+    // 大类卡片：保留卡片内容与作用域样式，使用不透明卡片底色
+    if (d.item.classList && d.item.classList.contains("tm_group")) {
+        var darkCard = !!(document.body && (document.body.classList.contains("ps-dark") || document.body.classList.contains("theme-dark")));
+        g.removeAttribute("id");
+        g.className = "tag-drag-ghost tm_card_ghost tm_group";
+        g.style.position = "fixed";
+        g.style.zIndex = "9999";
+        g.style.pointerEvents = "none";
+        g.style.margin = "0";
+        g.style.boxSizing = "border-box";
+        g.style.width = r.width + "px";
+        g.style.height = r.height + "px";
+        g.style.overflow = "hidden";
+        g.style.padding = cs.padding;
+        g.style.backgroundColor = darkCard ? "#32363b" : "#f5f8fb";
+        g.style.color = darkCard ? "#e4ecf4" : "#263949";
+        g.style.border = darkCard ? "1px solid rgba(110, 180, 235, 0.38)" : "1px solid rgba(59, 157, 234, 0.34)";
+        g.style.borderRadius = cs.borderRadius;
+        g.style.boxShadow = "0 10px 24px rgba(0, 0, 0, 0.30)";
+        g.style.transform = "scale(1.008)";
+        g.style.opacity = "1";
+        g.style.left = (e.clientX - d.offsetX) + "px";
+        g.style.top = (e.clientY - d.offsetY) + "px";
+        // 挂在原容器里，才能继续命中 .page7 .ft_tagmanage 下的配色 / 间距样式
+        d.container.appendChild(g);
+        d.ghost = g;
+        d.ghostW = r.width;
+        d.ghostH = r.height;
+        dragSortPlaceGhost(d, e);
+        return;
+    }
+
+    // 克隆体会被 append 到 body，这里把关键样式内联过来
+    g.removeAttribute("id");
+    g.className = "tag-drag-ghost";
+    var del = g.querySelector(".tm_del");
+    if (del) del.parentNode.removeChild(del);
+    g.style.position = "fixed";
+    g.style.zIndex = "9999";
+    g.style.pointerEvents = "none";
+    g.style.margin = "0";
+    g.style.boxSizing = "border-box";
+    g.style.display = "-webkit-flex";
+    g.style.display = "flex";
+    g.style.alignItems = "center";
+    g.style.justifyContent = "center";
+    g.style.width = r.width + "px";
+    g.style.height = r.height + "px";
+    g.style.padding = cs.padding;
+    g.style.fontSize = cs.fontSize;
+    g.style.fontFamily = cs.fontFamily;
+    g.style.lineHeight = cs.lineHeight;
+    g.style.color = cs.color;
+    g.style.backgroundColor = cs.backgroundColor;
+    g.style.border = cs.border;
+    g.style.borderRadius = cs.borderRadius;
+    g.style.whiteSpace = "nowrap";
+    g.style.boxShadow = "0 8px 18px rgba(0, 0, 0, 0.3)";
+    g.style.transform = "scale(1.04)";
+    // 标签胶囊拖动：幽灵块使用随主题的不透明底色，挂在原列表容器里继承样式
+    if (d.item.classList && d.item.classList.contains("tm_chip")) {
+        var darkGhost = !!(document.body && (document.body.classList.contains("ps-dark") || document.body.classList.contains("theme-dark")));
+        g.className = "tag-drag-ghost tm-chip-ghost tm_chip";
+        g.style.backgroundColor = darkGhost ? "#2f4f68" : "#e7f3fd";
+        g.style.color = darkGhost ? "#e6f2ff" : "#1e6198";
+        g.style.borderColor = darkGhost ? "rgba(110, 180, 235, 0.55)" : "rgba(59, 157, 234, 0.55)";
+        g.style.opacity = "1";
+    }
+    g.style.left = (e.clientX - d.offsetX) + "px";
+    g.style.top = (e.clientY - d.offsetY) + "px";
+
+    if (d.item.classList && (d.item.classList.contains("tm_chip") || d.item.classList.contains("tm_group"))) {
+        d.container.appendChild(g);
+    } else {
+        document.body.appendChild(g);
+    }
+    d.ghost = g;
+    d.ghostW = r.width;
+    d.ghostH = r.height;
+    dragSortPlaceGhost(d, e);
+}
+
+
+function dragSortPlaceGhost(d, e) {
+    if (!d || !d.ghost) return;
+    var left = e.clientX - d.offsetX;
+    var maxLeft = window.innerWidth - d.ghostW - 4;
+    if (left > maxLeft) left = maxLeft;
+    if (left < 2) left = 2;
+    var top = e.clientY - d.offsetY;
+    var maxTop = window.innerHeight - d.ghostH - 4;
+    if (top > maxTop) top = maxTop;
+    if (top < 2) top = 2;
+    d.ghost.style.left = Math.round(left) + "px";
+    d.ghost.style.top = Math.round(top) + "px";
+}
+
+function dragSortLine(d) {
+    var line = document.createElement("div");
+    line.className = "tag-drop-line" + ((d.item.classList && d.item.classList.contains("tm_group")) ? " tag-drop-line-h" : "");
+    d.container.appendChild(line);
+    d.line = line;
+}
+
+function ensureTagCategoryOperable(id) {
+    var g = tagGroupById(id);
+    if (!g) return null;
+    if (g.visible === false || g.hiddenBar) {
+        showToast("该大类已隐藏，请先显示再操作", "warn");
+        return null;
+    }
+    return g;
+}
+
+// 所有标签分类都隐藏时，自动打开上方「隐藏分类栏」开关
+function syncCategoryBarHiddenSetting() {
+    ensureTagGroups();
+    var groups = g_settings.tagGroups || [];
+    if (!groups.length) return false;
+    var anyVisible = false;
+    for (var i = 0; i < groups.length; i++) {
+        if (groups[i].visible !== false && !groups[i].hiddenBar) { anyVisible = true; break; }
+    }
+    if (!anyVisible && !g_settings.filterBarHideFunc) {
+        g_settings.filterBarHideFunc = true;
+        if (g_settings.filterBarHideFav) g_settings.tagsFilterHidden = true;
+        saveSettings();
+        if (typeof applyFilterDisplayOptions === "function") applyFilterDisplayOptions();
+        return true;
+    }
+    return false;
+}
+
+function setTagCategoryVisible(id, visible) {
+    var g = tagGroupById(id);
+    if (!g) return;
+    g.visible = !!visible;
+    g.hiddenBar = !g.visible;
+    syncCategoryBarHiddenSetting();
+    saveSettings();
+    ensureCategoryBars();
+    reloadChooserBar(true);
+    renderTagManage();
+    if (typeof applyFilterDisplayOptions === "function") applyFilterDisplayOptions();
+    if (typeof refWindowSize === "function") refWindowSize();
+}
+
+// 语言 / 厂商大类：从字体文件重新扫描并更新标签
+function scanCategoryTags(id) {
+    var g = ensureTagCategoryOperable(id);
+    if (!g) return false;
+    if (g.field !== "tags_lang" && g.field !== "tags_vendor") return false;
+    if (typeof FontFolder === "undefined" || !FontFolder || typeof FontFolder.scan !== "function") {
+        showToast("当前环境无法扫描字体文件", "warn");
+        return false;
+    }
+    var folder = (typeof getFontsFolderPath === "function") ? getFontsFolderPath() : "";
+    var recs = (typeof g_lastFontScanRecords !== "undefined" && g_lastFontScanRecords && g_lastFontScanRecords.length)
+        ? g_lastFontScanRecords : null;
+    if (!recs) {
+        var scanRes = null;
+        try { scanRes = FontFolder.scan(folder); } catch (eScan) { scanRes = null; }
+        if (!scanRes || !scanRes.ok) {
+            showToast("扫描字体失败：" + ((scanRes && scanRes.error) || "无法读取 Fonts 文件夹"), "error");
+            return false;
+        }
+        recs = scanRes.fonts || [];
+        if (typeof g_lastFontScanRecords !== "undefined") g_lastFontScanRecords = recs;
+    }
+    var byPs = {}, byFile = {};
+    for (var i = 0; i < recs.length; i++) {
+        var r = recs[i] || {};
+        if (r.postScriptName) byPs[String(r.postScriptName).toLowerCase()] = r;
+        if (r.file) byFile[String(r.file).toLowerCase()] = r;
+    }
+    var field = g.field;
+    var changed = 0;
+    (function walk(list) {
+        for (var k = 0; k < list.length; k++) {
+            var it = list[k];
+            if (!it) continue;
+            if (it._type === "group") { walk(it.fonts || []); continue; }
+            if (it._type !== "font") continue;
+            var rec = byPs[String(it.postScriptName || "").toLowerCase()] || byFile[String(it._file || "").toLowerCase()];
+            if (!rec) continue;
+            var val = (field === "tags_lang") ? rec.lang : rec.vendor;
+            val = val ? String(val) : "";
+            if (!val) continue;
+            var cur = $.isArray(it[field]) ? it[field] : [];
+            if (cur.length === 1 && cur[0] === val) continue;
+            it[field] = [val];
+            changed++;
+        }
+    })(fontages.list);
+    saveSettings();
+    if (typeof nowSave === "function") nowSave();
+    tagFliter_barRefur();
+    reloadChooserBar(true);
+    if (typeof getbooList === "function") getbooList();
+    renderTagManage();
+    showToast("已扫描「" + g.name + "」，更新 " + changed + " 个字体");
+    return true;
+}
+
+// 设置页大类标题右侧的刷新按钮：把该大类在所有字体（含字体组内字体）上的标签全部置为「无」
+// （语言 / 厂商 / 其它大类通用；字体组标签由组内字体聚合，会随之变为「无」）
+function clearCategoryTags(id) {
+    var g = tagGroupById(id);
+    if (!g) return false;
+    var field = g.field;
+    if (!field) return false;
+    eachFont(function (f) {
+        f[field] = [];
+    });
+    if (typeof ftResetEmptyFilterBarsToAll === "function") ftResetEmptyFilterBarsToAll();
+    saveSettings();
+    if (typeof nowSave === "function") nowSave();
+    tagFliter_barRefur();
+    reloadChooserBar(true);   // 内部已含一次 getbooList，且未变化的标签栏不会重建 DOM
+    renderTagManage();
+    return true;
+}
+
+// 重置字体标签（字体详细信息右下角刷新按钮）：
+// 所有大类标签一律清空为「无」（包括语言 / 厂商），收藏星标不变
+function ftResetFontTags(fonts) {
+    if (!fonts || !fonts.length) return false;
+    ensureTagGroups();
+    var groups = g_settings.tagGroups || [];
+    var fields = ["tags_lang", "tags_vendor", "tags_com", "tags_type", "tags_weight", "tags_user", "tags_other"];
+    for (var gi = 0; gi < groups.length; gi++) {
+        var gf = groups[gi] && groups[gi].field;
+        if (gf && fields.indexOf(gf) === -1) fields.push(gf);
+    }
+    for (var fi = 0; fi < fonts.length; fi++) {
+        var f = fonts[fi];
+        if (!f || f._type !== "font") continue;
+        for (var k = 0; k < fields.length; k++) {
+            var cur = f[fields[k]];
+            if (!$.isArray(cur) || cur.length) f[fields[k]] = [];
+        }
+    }
+    // 若当前单选的小标签下只有被重置的这个字体 / 字体组，直接切回「全部」而不是停在空列表
+    if (typeof ftResetEmptyFilterBarsToAll === "function") ftResetEmptyFilterBarsToAll();
+    if (typeof nowSave === "function") nowSave();
+    tagFliter_barRefur();
+    reloadChooserBar(true);   // 内部已含一次 getbooList，且未变化的标签栏不会重建 DOM（不再全栏闪一下）
+    renderTagManage();
+    return true;
+}
+
+// 拖动大类卡片后，把 DOM 顺序同步回 g_settings.tagGroups
+function syncTagCategoryOrderFromDom() {
+    var order = [];
+    $(".tagmanage .tm_group").each(function () {
+        var id = String($(this).attr("data-bar") || "");
+        if (id) order.push(id);
+    });
+    if (!order.length) return;
+    var old = g_settings.tagGroups || [];
+    var byId = {};
+    for (var i = 0; i < old.length; i++) byId[old[i].id] = old[i];
+    var next = [];
+    for (var j = 0; j < order.length; j++) {
+        if (byId[order[j]]) { next.push(byId[order[j]]); delete byId[order[j]]; }
+    }
+    for (var k = 0; k < old.length; k++) {
+        if (byId[old[k].id]) next.push(old[k]);
+    }
+    g_settings.tagGroups = next;
+    saveSettings();
+    ensureCategoryBars();
+    reloadChooserBar(true);
+    if (typeof refWindowSize === "function") refWindowSize();
+}
+
+// 点击「新建大类」弹出类型菜单：语言 / 厂商 / 自定义
+function openNewCategoryMenu($btn) {
+    $(".tm_new_menu").remove();
+    ensureTagGroups();
+    var hasLang = false, hasVendor = false;
+    for (var i = 0; i < g_settings.tagGroups.length; i++) {
+        if (g_settings.tagGroups[i].field === "tags_lang") hasLang = true;
+        if (g_settings.tagGroups[i].field === "tags_vendor") hasVendor = true;
+    }
+    // 语言和厂商都已经存在：点击新建大类直接新建自定义大类，不再弹出菜单
+    if (hasLang && hasVendor) {
+        $(".tm_new_menu").remove();
+        var customG = createTagCategoryTyped("custom");
+        if (customG) startCategoryRename(customG.id);
+        return;
+    }
+    var items = [];
+    if (!hasLang) items.push({ kind: "lang", icon: "fa-language", label: "新建语言分类", tip: "固定名称，支持扫描" });
+    if (!hasVendor) items.push({ kind: "vendor", icon: "fa-building-o", label: "新建厂商分类", tip: "固定名称，支持扫描" });
+    if (items.length) items.push({ sep: true });
+    items.push({ kind: "custom", icon: "fa-tag", label: "新建自定义大类", tip: "名称可修改" });
+    var html = [];
+    for (var j = 0; j < items.length; j++) {
+        var it = items[j];
+        if (it.sep) { html.push('<div class="tm_new_sep"></div>'); continue; }
+        html.push('<button type="button" class="tm_new_item' + (it.disabled ? " disabled" : "") + '" data-kind="' + it.kind + '">' +
+            '<i class="fa ' + it.icon + '"></i><span class="tm_new_lbl">' + escapeHtml(it.label) + '</span>' +
+            '<span class="tm_new_tip">' + escapeHtml(it.tip) + '</span></button>');
+    }
+    var $menu = $('<div class="tm_new_menu"></div>').html(html.join(""));
+    $("body").append($menu);
+    var r = $btn[0].getBoundingClientRect();
+    var mw = $menu.outerWidth(), mh = $menu.outerHeight();
+    var left = Math.max(6, Math.min(r.right - mw, window.innerWidth - mw - 6));
+    var top = r.bottom + 5;
+    if (top + mh > window.innerHeight - 6) top = Math.max(6, r.top - mh - 5);
+    $menu.css({ left: Math.round(left) + "px", top: Math.round(top) + "px" });
+}
+
+
+$(document).on("click", ".tm_vis", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    var id = $(this).attr("data-bar");
+    var g = tagGroupById(id);
+    if (!g) return false;
+    setTagCategoryVisible(id, g.visible === false);
+    return false;
+});
+
+// 大类删除：右上角红色按钮，点击两次确认
+var g_catDelArmTimer = 0;
+var g_catDelArmId = "";
+function resetCatDelArm() {
+    if (g_catDelArmTimer) { clearTimeout(g_catDelArmTimer); g_catDelArmTimer = 0; }
+    g_catDelArmId = "";
+    $(".tm_delcat.confirm").removeClass("confirm").attr("title", "删除这个大类（点两次确认）");
+}
+$(document).on("click", ".tm_delcat", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    var id = String($(this).attr("data-bar") || "");
+    var g = tagGroupById(id);
+    if (!g) return false;
+    if (g.visible === false || g.hiddenBar) {
+        showToast("该大类已隐藏，请先显示再操作", "warn");
+        return false;
+    }
+    // 删除与重置的确认状态互斥
+    if (typeof resetCatResetArm === "function") resetCatResetArm();
+    if (!$(this).hasClass("confirm") || g_catDelArmId !== id) {
+        resetCatDelArm();
+        $(this).addClass("confirm").attr("title", "再点一次确认删除");
+        g_catDelArmId = id;
+        showToast("再点一次确认删除「" + g.name + "」大类", "error");
+        g_catDelArmTimer = setTimeout(resetCatDelArm, 3000);
+        return false;
+    }
+    resetCatDelArm();
+    deleteTagCategory(id);
+    return false;
+});
+
+// 旧版（v1）的「功能」标签全部保存在 tags_lang，Fonts.json 也是扁平 tags；
+// 新版默认大类为「语言 / 厂商 / 自定义」，首次启动时把旧标签统一迁移到「自定义」不丢数据。
+function migrateFontTagsToV2IfNeeded() {
+    if (Number(g_settings && g_settings.tagSchemaVersion) >= 2) return false;
+    var grps = (typeof ensureTagGroups === "function") ? ensureTagGroups() : [];
+    (function walk(list) {
+        for (var i = 0; i < list.length; i++) {
+            var it = list[i];
+            if (!it) continue;
+            if (it._type === "group") { walk(it.fonts || []); continue; }
+            if (it._type !== "font") continue;
+            if (!$.isArray(it.tags_user)) it.tags_user = [];
+            var old = $.isArray(it.tags_lang) ? it.tags_lang : [];
+            for (var j = 0; j < old.length; j++) {
+                var t = String(old[j] || "");
+                if (t && t !== "无" && it.tags_user.indexOf(t) === -1) it.tags_user.push(t);
+            }
+            it.tags_lang = [];
+            for (var g = 0; g < grps.length; g++) {
+                var f = grps[g] && grps[g].field;
+                if (f && !$.isArray(it[f])) it[f] = [];
+            }
+            if (!$.isArray(it.tags_vendor)) it.tags_vendor = [];
+        }
+    })(fontages.list);
+    g_settings.tagSchemaVersion = 2;
+    saveSettings();
+    return true;
+}
+
+// 大类只剩一个标签时始终显示它，不要显示「暂无标签」
+function hideUnusedBar() {
+    ensureTagGroups();
+    for (var gi = 0; gi < g_settings.tagGroups.length; gi++) {
+        var g = g_settings.tagGroups[gi];
+        var pool = poolOfGroup(g.id) || [];
+        var realTags = [];
+        for (var pt = 0; pt < pool.length; pt++) {
+            if (pool[pt] && pool[pt] !== "无") realTags.push(pool[pt]);
+        }
+        var singleTag = (realTags.length === 1) ? realTags[0] : "";
+        _hideUnusedBar_0(g_barChecked[g.id] || {}, g.id, g, singleTag);
+    }
+
+    function _hideUnusedBar_0(booList, barName, group, singleTag) {
+        var manual = group ? group.tags : [];
+        for (var i in booList) {
+            var label = getTagLabel(barName, i);
+            if (!label) continue;
+            if (i === "无") {
+                label.classList.add("hide");
+                continue;
+            }
+            if (singleTag && i === singleTag) {
+                label.classList.remove("hide");
+                continue;
+            }
+            if (manual.indexOf(i) !== -1) {
+                label.classList.remove("hide");
+                continue;
+            }
+            if (booList[i] == 0 || booList[i] == 1 || booList[i] === false) {
+                label.classList.add("hide");
+            }
+            else if (booList[i] != undefined) {
+                label.classList.remove("hide");
+            }
+        }
+    }
+
+    for (var hi = 0; hi < g_settings.tagGroups.length; hi++) {
+        refreshBarEmptyHint(g_settings.tagGroups[hi].id);
+    }
+}
+
+function refreshBarEmptyHint(barName) {
+    var el = document.getElementById(barName === "fv" ? "bar_fav" : categoryBarId(barName));
+    if (!el) return;
+    var bottom = el.querySelector(".bottom_bar");
+    if (!bottom) return;
+
+    var shown = 0;
+    var labels = bottom.querySelectorAll("label.chooser");
+    for (var i = 0; i < labels.length; i++) {
+        if (!labels[i].classList.contains("hide")) shown++;
+    }
+
+    var hint = bottom.querySelector(".bar_hint");
+    // 大类没有标签时只保留「全部」，不显示「暂无标签」；只有收藏栏保留空状态提示
+    if (shown > 0 || barName !== "fv") {
+        if (hint) hint.parentNode.removeChild(hint);
+        return;
+    }
+    if (!hint) {
+        hint = document.createElement("span");
+        hint.className = "bar_hint";
+        bottom.appendChild(hint);
+    }
+    hint.textContent = "暂无收藏";
+}
+
+// 首次升级 / 首次导入：从字体文件扫描结果里自动填入「语言」「厂商」标签（只做一次，不覆盖已有标签）
+function autoTagLangVendorOnce(records) {
+    if (!g_settings || g_settings.autoTagLangVendorDone) return false;
+    var recs = records || [];
+    var byPs = {}, byFile = {};
+    for (var i = 0; i < recs.length; i++) {
+        var r = recs[i] || {};
+        if (r.postScriptName) byPs[String(r.postScriptName).toLowerCase()] = r;
+        if (r.file) byFile[String(r.file).toLowerCase()] = r;
+        if (r.relPath) byFile[String(r.relPath).replace(/\\/g, "/").toLowerCase()] = r;
+    }
+    ensureTagGroups();
+    var langGroup = null, vendorGroup = null;
+    for (var gi = 0; gi < g_settings.tagGroups.length; gi++) {
+        var grp = g_settings.tagGroups[gi];
+        if (grp.field === "tags_lang") langGroup = grp;
+        else if (grp.field === "tags_vendor") vendorGroup = grp;
+    }
+    var changed = false;
+    (function walk(list) {
+        for (var k = 0; k < list.length; k++) {
+            var it = list[k];
+            if (!it) continue;
+            if (it._type === "group") { walk(it.fonts || []); continue; }
+            if (it._type !== "font") continue;
+            var rec = byPs[String(it.postScriptName || "").toLowerCase()] || byFile[String(it._file || "").toLowerCase()];
+            if (!rec) continue;
+            if (langGroup && rec.lang && !(it.tags_lang && it.tags_lang.length)) {
+                it.tags_lang = [String(rec.lang)];
+                changed = true;
+            }
+            if (vendorGroup && rec.vendor && !(it.tags_vendor && it.tags_vendor.length)) {
+                it.tags_vendor = [String(rec.vendor)];
+                changed = true;
+            }
+        }
+    })(fontages.list);
+    g_settings.autoTagLangVendorDone = true;
+    saveSettings();
+    return changed;
+}
+
+// 字体详情里要显示的标签大类（按设置里的显示开关过滤）
+function ftVisibleTagGroups() {
+    ensureTagGroups();
+    var out = [];
+    for (var i = 0; i < g_settings.tagGroups.length; i++) {
+        var g = g_settings.tagGroups[i];
+        if (!g) continue;
+        if (g.visible === false || g.hiddenBar) continue;
+        out.push(g);
+    }
+    return out;
+}
+
+// 某个大类下可选的标签（按 order 排序；忽略内部占位「无」）
+function ftTagsOrderedForGroup(g) {
+    if (!g) return [];
+    var src = (poolOfGroup(g.id) || []).slice();
+    var extra = (g.tags || []);
+    for (var e = 0; e < extra.length; e++) {
+        if (extra[e] && src.indexOf(extra[e]) === -1) src.push(extra[e]);
+    }
+    var order = g.order || [];
+    function ordOf(t) { var i = order.indexOf(t); return i === -1 ? 9999 : i; }
+    var out = [];
+    for (var i = 0; i < src.length; i++) {
+        var t = src[i];
+        if (!t || t === "无" || out.indexOf(t) !== -1) continue;
+        out.push(t);
+    }
+    out.sort(function (a, b) { return ordOf(a) - ordOf(b); });
+    return out;
+}
+
+// 新创建的标签固定排在最后：先把当前展示顺序固化进 g.order，再把新标签追加到末尾
+function ftOrderTagLast(g, name) {
+    if (!g || !name) return;
+    if (!$.isArray(g.order)) g.order = [];
+    if (g.order.indexOf(name) !== -1) return;
+    var cur = ftTagsOrderedForGroup(g);
+    for (var i = 0; i < cur.length; i++) {
+        if (cur[i] === name) continue;
+        if (g.order.indexOf(cur[i]) === -1) g.order.push(cur[i]);
+    }
+    if (g.order.indexOf(name) === -1) g.order.push(name);
+}
+
 $(document).on("click", ".tm_add", function () {
     var bar = $(this).attr("data-bar");
     var $inp = $('.tm_inp[data-bar="' + bar + '"]');
@@ -1116,13 +1789,10 @@ $(document).on("dblclick", ".tm_chip", function (e) {
     return false;
 });
 
-// 大类右键菜单：整块都能触发；标签胶囊 / 输入框 / 添加按钮上的右键仍交给各自的处理器，避免弹出两个菜单。
+// 大类卡片右键不再弹出菜单（重命名走双击，删除在右上角按钮）
 $(document).on("contextmenu", ".tm_group", function (e) {
-    if ($(e.target).closest(".tm_chip, .tm_inp, .tm_add").length) return;
+    if ($(e.target).closest(".tm_chip").length) return;
     e.preventDefault();
-    e.stopPropagation();
-    var id = $(this).attr("data-bar");
-    openCategoryMenu(e.clientX, e.clientY, id);
     return false;
 });
 
@@ -1132,12 +1802,90 @@ $(document).on("dblclick", ".tm_group .tm_gname", function (e) {
     return false;
 });
 
-// 新建标签大类
-$(document).on("click", ".tm_newgroup", function () {
-    var g = createTagCategory(nextCategoryName());
-    if (!g) return;
-    // 建完直接进入改名状态，方便立刻起名字
-    startCategoryRename(g.id);
+// 新建标签大类：弹出类型菜单（语言 / 厂商 / 自定义）
+$(document).on("click", ".tm_newgroup", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    openNewCategoryMenu($(this));
+    return false;
+});
+
+$(document).on("click", ".tm_new_item", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if ($(this).hasClass("disabled")) return false;
+    var kind = String($(this).attr("data-kind") || "");
+    $(".tm_new_menu").remove();
+    var g = createTagCategoryTyped(kind);
+    if (g && kind === "custom") startCategoryRename(g.id);
+    return false;
+});
+
+$(document).on("click", function (e) {
+    if ($(e.target).closest(".tm_new_menu, .tm_newgroup").length) return;
+    $(".tm_new_menu").remove();
+});
+
+$(document).on("keydown", function (e) {
+    if (e.which === 27 || e.keyCode === 27) $(".tm_new_menu").remove();
+});
+
+// 大类重置（刷新）：眼睛右边的橙黄色按钮，点击两次确认后将该大类所有字体标签置为「无」
+var g_catResetArmTimer = 0;
+var g_catResetArmId = "";
+function resetCatResetArm() {
+    if (g_catResetArmTimer) { clearTimeout(g_catResetArmTimer); g_catResetArmTimer = 0; }
+    g_catResetArmId = "";
+    $(".tm_scan.confirm").removeClass("confirm")
+        .attr("title", "将该大类的所有字体标签置为「无」（点两次确认）");
+}
+$(document).on("click", ".tm_scan", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    var id = String($(this).attr("data-bar") || "");
+    var g = tagGroupById(id);
+    if (!g) return false;
+    if (g.visible === false || g.hiddenBar) {
+        showToast("该大类已隐藏，请先显示再操作", "warn");
+        return false;
+    }
+    // 重置与删除的确认状态互斥
+    if (typeof resetCatDelArm === "function") resetCatDelArm();
+    if (!$(this).hasClass("confirm") || g_catResetArmId !== id) {
+        resetCatResetArm();
+        $(this).addClass("confirm").attr("title", "再点一次确认重置为「无」");
+        g_catResetArmId = id;
+        showToastHtml("再点一次将所有字体「<b>" + escapeHtml(g.name) + "</b>」标签置为无", "warn");
+        g_catResetArmTimer = setTimeout(resetCatResetArm, 3000);
+        return false;
+    }
+    resetCatResetArm();
+    clearCategoryTags(id);
+    return false;
+});
+
+// 拖动大类卡片：除输入框 / 按钮 / 标签胶囊等功能控件外，整个面板都可以按住拖动
+$(document).on("mousedown", ".tagmanage .tm_group", function (e) {
+    if (e.which !== 1) return;
+    if ($(e.target).closest("input, button, textarea, select, .tm_chip, .tm_rename, .tm_cat_rename").length) return;
+    var card = this;
+    var id = String($(card).attr("data-bar") || "");
+    var grp = tagGroupById(id);
+    if (grp && (grp.visible === false || grp.hiddenBar)) return false;
+    var wrapEl = card.parentNode;
+    dragSortBegin({
+        item: card,
+        container: wrapEl,
+        itemsFn: function () {
+            return $(wrapEl).children(".tm_group").not(".tag-drag-ghost").get();
+        },
+        onCommit: function (target, before) {
+            if (before) $(target).before(card);
+            else $(target).after(card);
+            syncTagCategoryOrderFromDom();
+        }
+    }, e);
+    return false;
 });
 
 //------设置页：标签管理里的标签也可以左右拖动排序------
@@ -1151,12 +1899,14 @@ $(document).on("mousedown", ".tm_chip", function (e) {
     var listEl = $list.get(0);
     var barName = (listEl.id || "").replace("tm_list_", "");
     if (!barName) return;
+    var grpNow = tagGroupById(barName);
+    if (!grpNow || grpNow.visible === false || grpNow.hiddenBar) return false;
 
     dragSortBegin({
         item: chip,
         container: listEl,
         itemsFn: function () {
-            return $(listEl).children(".tm_chip").get();
+            return $(listEl).children(".tm_chip").not(".tag-drag-ghost").get();
         },
         onCommit: function (target, before) {
             if (before) $(target).before(chip);

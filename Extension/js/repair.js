@@ -293,7 +293,7 @@
         var $eye = $("<i class='repair_layer_eye fa'></i>").addClass(visible ? "fa-eye" : "fa-eye-slash");
         if (!visible) $eye.addClass("off");
         $eye.attr("title", visible ? "点击隐藏该文件夹，Alt+点击独显" : "点击显示该文件夹，Alt+点击独显");
-        var $ficon = $("<i class='repair_layer_folder_icon fa'></i>").addClass(collapsed ? "fa-folder" : "fa-folder-open");
+        var $ficon = $("<i class='repair_layer_folder_icon fa'></i>").addClass(collapsed ? "fa-folder-o" : "fa-folder-open-o");
         var $nm = $("<span class='repair_layer_name'></span>").text(name);
         $nm.attr("title", name);
         var $cnt = $("<span class='repair_layer_folder_count'></span>").text(children.length > 0 ? (children.length + " 版") : "");
@@ -840,7 +840,7 @@
             name: "repair",
             label: "LaMa 修补",
             serviceName: "manqian-repair",
-            script: ocrExtensionRoot() + "/repair/repair_server.py",
+            script: ocrExtensionRoot() + "/model/repair/repair_server.py",
             extensionRoot: ocrExtensionRoot(),
             configDir: getConfigDir(),
             stateKey: "repairPort",
@@ -1210,7 +1210,7 @@
         g_repairCollapsed[name] = collapsed;
         $folder.toggleClass("is-collapsed", collapsed);
         $head.find(".repair_layer_folder_caret").toggleClass("fa-caret-right", collapsed).toggleClass("fa-caret-down", !collapsed);
-        $head.find(".repair_layer_folder_icon").toggleClass("fa-folder", collapsed).toggleClass("fa-folder-open", !collapsed);
+        $head.find(".repair_layer_folder_icon").toggleClass("fa-folder-o", collapsed).toggleClass("fa-folder-open-o", !collapsed);
     });
 
     // 小眼睛：Alt+左键独显；文件夹内子项互斥独显；其余切换显示/隐藏

@@ -74,7 +74,7 @@ if __name__ == "__main__":
     if ps:
         for p in cef_panels(ps):
             print("panel", hex(p["hwnd"]), p["x"], p["y"], p["w"], p["h"])
-        out = r"c:\Users\<用户名>\Desktop\FonTags\dev\ps-panel-shot.png"
+        out = r"c:\Users\msnzy\Desktop\FonTags\dev\ps-panel-shot.png"
         p, img = capture_panel(ps, out)
         if p:
             print("captured", hex(p["hwnd"]), img.size, "->", out)

@@ -68,15 +68,15 @@ $(document).on("blur focusout", g_imeSelector, function () {
 /*var node = document.querySelector('.search_inp');
 var cpLock = false;
 node.addEventListener('compositionstart', function(){
-    console.log("compositionstart")
+    ftDebug("compositionstart")
     cpLock = true;
 })
 node.addEventListener('compositionend', function(){
     cpLock = false;
-    console.log("compositionend")
+    ftDebug("compositionend")
 })
 node.addEventListener('input', function(){
-    if(!cpLock)console.log(this.value);
+    if(!cpLock)ftDebug(this.value);
 });*/
 
 // ========== 标签栏显示/隐藏 ==========
@@ -468,7 +468,7 @@ $(document).on("keydown", function (e) {
     }
 });
 
-/* ========== 备份：全量导出 / 导入（设置 + Fonts 字体库 + OCR 识别历史）+ 恢复默认 ========== */
+/* ========== 备份：全量导出 / 导入（设置 + Fonts 字体库）+ 恢复默认 ========== */
 function ftSettingsPickPath(res) {
     if (!res) return "";
     if (res.err !== undefined && res.err !== 0) return "";
@@ -484,10 +484,101 @@ function ftBackupStamp() {
     return d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + "-" + p2(d.getHours()) + p2(d.getMinutes());
 }
 
-function ftBackupHistoryDir() {
-    var root = String(ftProgramBaseDir() || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    var parent = root.replace(/\/[^\/]+$/, "");
-    return (parent ? (parent + "/History") : (root + "/History"));
+function ftDesktopDir() {
+    try {
+        var osMod = require("os");
+        var home = osMod.homedir ? osMod.homedir() : (process.env.USERPROFILE || "");
+        var d = String(home || "").replace(/\\/g, "/").replace(/\/+$/, "") + "/Desktop";
+        var fsMod = require("fs");
+        if (!fsMod.existsSync(d)) fsMod.mkdirSync(d, { recursive: true });
+        return d;
+    } catch (e) { }
+    try { return String(process.env.USERPROFILE || "").replace(/\\/g, "/").replace(/\/+$/, "") + "/Desktop"; } catch (e2) { return ""; }
+}
+
+function ftFormatSize(bytes) {
+    var n = Number(bytes) || 0;
+    if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+    if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+    return n + " B";
+}
+
+function ftElapsed(t0) {
+    return ((Date.now() - t0) / 1000).toFixed(1) + "s";
+}
+
+// 面板内确认弹层（替代系统 JavaScript Confirm 框）；onCancel 可选，取消/关闭时调用
+// opts.danger=true：危险操作确认（取消蓝色、确认红色；恢复默认两级确认都使用该样式）
+function ftShowConfirm(title, message, onConfirm, onCancel, opts) {
+    var danger = !!(opts && opts.danger);
+    $(".ft_confirm_mask").remove();
+    var html = '<div class="ft_confirm_mask' + (danger ? " ft_confirm_danger" : "") + '">' +
+        '<div class="ft_confirm_box" role="dialog">' +
+        '<div class="ft_confirm_title">' + escapeHtml(title) + '</div>' +
+        '<div class="ft_confirm_msg">' + escapeHtml(message).replace(/\n/g, "<br>") + '</div>' +
+        '<div class="ft_confirm_btns">' +
+        '<button type="button" class="ft_confirm_cancel">取消</button>' +
+        '<button type="button" class="ft_confirm_ok">确认</button>' +
+        '</div></div></div>';
+    var $mask = $(html).appendTo("body");
+    var done = false;
+    function close(ok) {
+        if (done) return;
+        done = true;
+        $(document).off("keydown.ftconfirm");
+        $mask.remove();
+        if (!ok && onCancel) { try { onCancel(); } catch (eC) { } }
+    }
+    $mask.on("click", ".ft_confirm_cancel", function () { close(false); });
+    $mask.on("click", ".ft_confirm_ok", function () {
+        close(true);
+        if (onConfirm) onConfirm();
+    });
+    $mask.on("mousedown", function (e) { if (e.target === $mask[0]) close(false); });
+    $(document).on("keydown.ftconfirm", function (e) {
+        if (e.which === 27 || e.keyCode === 27) close(false);
+    });
+}
+
+// 递归删除目录内的全部内容，保留目录本身（空 Fonts 文件夹由 getFontsFolderPath 确保存在）
+function ftRmContents(dir) {
+    if (!dir) return 0;
+    var removed = 0;
+    try {
+        var fsMod = require("fs");
+        function rm(path) {
+            var st = fsMod.lstatSync(path);
+            if (st.isDirectory() && !st.isSymbolicLink()) {
+                var kids = fsMod.readdirSync(path);
+                for (var i = 0; i < kids.length; i++) rm(path + "/" + kids[i]);
+                fsMod.rmdirSync(path);
+            } else {
+                fsMod.unlinkSync(path);
+            }
+        }
+        var entries = fsMod.readdirSync(dir);
+        for (var i = 0; i < entries.length; i++) {
+            try { rm(dir + "/" + entries[i]); removed++; } catch (e1) { }
+        }
+        if (!fsMod.existsSync(dir)) fsMod.mkdirSync(dir, { recursive: true });
+        return removed;
+    } catch (e) { }
+    try {
+        if (!window.cep || !window.cep.fs) return 0;
+        var r = window.cep.fs.readdir(dir);
+        var names = (r && r.err === 0 && r.data) ? r.data : [];
+        for (var j = 0; j < names.length; j++) {
+            var p = dir + "/" + names[j];
+            try {
+                var st2 = window.cep.fs.stat(p);
+                if (st2 && st2.err === 0 && st2.data && st2.data.isDirectory) window.cep.fs.deleteDir(p);
+                else window.cep.fs.deleteFile(p);
+                removed++;
+            } catch (e2) { }
+        }
+        mkdirp(dir);
+    } catch (e3) { }
+    return removed;
 }
 
 // 调用内置运行时执行 tools/backup.py：kind = "export" | "import"
@@ -500,7 +591,7 @@ function ftBackupRun(kind, zipPath, cb) {
     if (!launch || !launch.exe) { cb("找不到内置 Python 运行时"); return; }
     var script = String(ftProgramBaseDir() || "").replace(/\\/g, "/") + "/tools/backup.py";
     var args = [script, kind === "export" ? "--export" : "--import", zipPath,
-        "--config", getConfigDir(), "--fonts", getFontsFolderPath(), "--history", ftBackupHistoryDir()];
+        "--config", getConfigDir(), "--fonts", getFontsFolderPath()];
     try {
         cp.execFile(launch.exe, args, { env: launch.env, timeout: 900000, maxBuffer: 1024 * 1024 }, function (err, stdout, stderr) {
             var out = String(stdout || "").trim();
@@ -515,58 +606,281 @@ function ftBackupRun(kind, zipPath, cb) {
 
 $(document).on("click", "#settings_export_btn", function (e) {
     e.preventDefault();
+    var desk = ftDesktopDir();
     var path = "";
+    var hasDlg = false;
     try {
-        if (window.cep && window.cep.fs && typeof window.cep.fs.showSaveDialogEx === "function") {
-            var r = window.cep.fs.showSaveDialogEx("导出漫嵌备份", "", ["zip"], "manqian-backup-" + ftBackupStamp() + ".zip");
-            if (r && r.err !== undefined && r.err !== 0) return;   // 用户取消
-            path = ftSettingsPickPath(r);
-            if (!path) return;
+        hasDlg = !!(window.cep && window.cep.fs && typeof window.cep.fs.showSaveDialogEx === "function");
+    } catch (e0) { hasDlg = false; }
+    if (hasDlg) {
+        var r = null;
+        try {
+            r = window.cep.fs.showSaveDialogEx("导出漫嵌备份", desk, ["zip"], "manqian-backup-" + ftBackupStamp() + ".zip");
+        } catch (eDlg) {
+            showToast("打开保存对话框失败：" + eDlg, "warn");
+            return;
         }
-    } catch (eDlg) { path = ""; }
-    if (!path) path = getConfigDir() + "/manqian-backup-" + ftBackupStamp() + ".zip";
+        // 用户取消（err 为 8 或其它非 0 错误码，或者没有返回路径）：直接结束，不导出、不使用默认路径
+        if (!r || (r.err !== undefined && r.err !== 0 && r.err !== 8)) {
+            if (r && r.err !== undefined && r.err !== 0 && r.err !== 8) showToast("选择导出位置失败：" + r.err, "warn");
+            return;
+        }
+        path = ftSettingsPickPath(r);
+        if (!path) return;
+    } else {
+        // 非 CEP 环境（预览 / 测试）兜底：默认保存到桌面
+        path = desk || getConfigDir();
+        if (!path) { showToast("找不到可保存备份的位置", "error"); return; }
+        path += "/manqian-backup-" + ftBackupStamp() + ".zip";
+    }
     if (!/\.zip$/i.test(path)) path += ".zip";
-    showToast("正在导出备份（设置 + 字体库）…");
+    // 导出提示固定贴在面板下方居中，避免居中卡片遮挡备份按钮；sticky 让它一直显示到导出结束
+    showToast("正在导出备份…", "", true);
+    var t0 = Date.now();
     ftBackupRun("export", path, function (err, obj) {
         if (err) { showToast("导出备份失败：" + err, "error"); return; }
-        showToast("备份已导出：" + String(path).replace(/\\/g, "/") + "（字体 " + obj.fonts + " 个文件）", "ok");
+        showToast("已导出 " + ftFormatSize(obj.size) + "（字体 " + obj.fonts + " 个文件），用时 " + ftElapsed(t0), "ok");
     });
 });
 
+var g_ftBackupTempZipPath = "";
+
+function ftCleanupBackupTempZip() {
+    var p = g_ftBackupTempZipPath;
+    g_ftBackupTempZipPath = "";
+    if (!p) return;
+    try { require("fs").unlinkSync(p); } catch (e) { }
+}
+
+// 导入备份后原地热应用：重新读取设置并刷新标签栏 / 字体列表，不重启面板、保留当前页面
+// 用 quiet 增量刷新 + 单帧恢复滚动/尺寸，避免整表重排造成界面抖动
+function ftApplyImportedBackupLive(done) {
+    var settingsSig = "";
+    try { settingsSig = JSON.stringify(g_settings || {}); } catch (eSig) { }
+    var scrollSel = [".fontlist", ".chosebar_box", ".page3", "#fontcheck_result"];
+    var scrollSnap = {};
+    function saveScroll() {
+        for (var i = 0; i < scrollSel.length; i++) {
+            var el = document.querySelector(scrollSel[i]);
+            scrollSnap[scrollSel[i]] = el ? el.scrollTop : 0;
+        }
+    }
+    function restoreScroll() {
+        for (var i = 0; i < scrollSel.length; i++) {
+            var el = document.querySelector(scrollSel[i]);
+            if (el && scrollSnap[scrollSel[i]]) el.scrollTop = scrollSnap[scrollSel[i]];
+        }
+    }
+    try {
+        saveScroll();
+        if (document.body) document.body.classList.add("ft-importing");
+        if (typeof loadSettings === "function") loadSettings();
+        var settingsChanged = true;
+        try { settingsChanged = (JSON.stringify(g_settings || {}) !== settingsSig); } catch (eSig2) { }
+        // 兼容旧备份里的 fontages.json（收藏 / 标签 / 分组顺序）；新备份以 Fonts/Fonts.json 为准，再由 refurFontags 扫描合并
+        try {
+            if (typeof g_lastFontagesJson !== "undefined") g_lastFontagesJson = null;
+            var loadedFa = (typeof loadFontages === "function") ? loadFontages(getConfigDir() + "/fontages.json", true) : false;
+            if (!loadedFa && typeof Fontages === "function") fontages = new Fontages();
+        } catch (eF) { }
+        if (settingsChanged) {
+            if (typeof ensureTagGroups === "function") ensureTagGroups();
+            if (typeof ensureCategoryBars === "function") ensureCategoryBars();
+            if (typeof displayDIYTagsName === "function") displayDIYTagsName();
+            if (typeof initUIFromSettings === "function") initUIFromSettings();
+            if (typeof renderTagManage === "function") renderTagManage();
+            if (typeof syncTagMoreControls === "function") syncTagMoreControls();
+            if (typeof applyBarVisibility === "function") applyBarVisibility();
+            if (typeof fillOcrGenerateFontPicker === "function") fillOcrGenerateFontPicker();
+            if (typeof updateFontLibCardInfo === "function") updateFontLibCardInfo();
+            if (typeof repairParamsSyncUI === "function") { try { repairParamsSyncUI(); } catch (eR) { } }
+        }
+        var finish = function () {
+            try { if (typeof refreshFontsFolderBaseline === "function") refreshFontsFolderBaseline(); } catch (eB) { }
+            if (typeof ftRefreshSettingFontsUI === "function") { try { ftRefreshSettingFontsUI(); } catch (eF2) { } }
+            // 所有 DOM 变更收敛到同一帧后只刷新一次布局并恢复滚动位置
+            requestAnimationFrame(function () {
+                restoreScroll();
+                if (document.body) document.body.classList.remove("ft-importing");
+                if (typeof refWindowSize === "function") refWindowSize();
+                if (done) done();
+            });
+        };
+        if (typeof refurFontags === "function") refurFontags(false, true, finish, false, true);
+        else finish();
+    } catch (e) {
+        if (document.body) document.body.classList.remove("ft-importing");
+        restoreScroll();
+        if (done) done();
+    }
+}
+
+// 导入备份：选好 zip 后的确认与导入流程
+function ftImportBackupChosen(path) {
+    path = String(path || "");
+    if (!path) { ftCleanupBackupTempZip(); return; }
+    ftShowConfirm("导入备份", "会覆盖同名的设置与字体文件，不会删除备份之后新增的字体，确定继续吗？", function () {
+        showToast("正在导入备份…", "", true);
+        var t0 = Date.now();
+        ftBackupRun("import", path, function (err, obj) {
+            ftCleanupBackupTempZip();
+            if (err) { showToast("导入备份失败：" + err, "error"); return; }
+            // 原地生效，不再重启面板：重新读取设置并刷新字体列表
+            ftApplyImportedBackupLive(function () {
+                showToast("已导入字体 " + obj.fonts + " 个文件，用时 " + ftElapsed(t0), "ok");
+            });
+        });
+    }, function () {
+        ftCleanupBackupTempZip();
+    });
+}
+
+// 解析所选文件本地路径：优先 File.path；部分 CEP 版本没有该属性时，把内容写入临时 zip 再导入
+function ftResolvePickedBackupPath(fileObj, cb) {
+    var direct = "";
+    try { direct = String(fileObj && fileObj.path || ""); } catch (e0) { direct = ""; }
+    if (direct) { cb(direct); return; }
+    try {
+        var fsMod = require("fs");
+        var osMod = require("os");
+        var pathMod = require("path");
+        var BufferCtor = (typeof Buffer !== "undefined") ? Buffer : require("buffer").Buffer;
+        var tmpDir = pathMod.join(osMod.tmpdir ? osMod.tmpdir() : (process.env.TEMP || ""), "manqian-backup-import");
+        try { fsMod.mkdirSync(tmpDir, { recursive: true }); } catch (eMk) { }
+        var safeName = String(fileObj.name || "backup.zip").replace(/[\\\/:*?"<>|]+/g, "_");
+        var tmpPath = pathMod.join(tmpDir, "picked-" + Date.now() + "-" + safeName);
+        var fr = new FileReader();
+        fr.onload = function () {
+            try {
+                fsMod.writeFileSync(tmpPath, BufferCtor.from(fr.result));
+                g_ftBackupTempZipPath = tmpPath;
+                cb(tmpPath);
+            } catch (eW) {
+                showToast("读取所选备份文件失败：" + eW, "warn");
+            }
+        };
+        fr.onerror = function () { showToast("读取所选备份文件失败", "warn"); };
+        fr.readAsArrayBuffer(fileObj);
+    } catch (e) {
+        showToast("无法获取所选备份文件的路径：" + e, "warn");
+    }
+}
+
+// 备用方式：用隐藏的 <input type="file"> 调起 Chromium 的现代系统打开对话框（无法指定初始目录）
+var g_ftBackupFileInput = null;
+function ftPickBackupZipLegacy() {
+    var inp = g_ftBackupFileInput;
+    if (!inp || !document.body.contains(inp)) {
+        inp = document.createElement("input");
+        inp.type = "file";
+        inp.accept = ".zip,application/zip,application/x-zip-compressed";
+        inp.style.position = "fixed";
+        inp.style.left = "-9999px";
+        inp.style.top = "-9999px";
+        inp.style.width = "1px";
+        inp.style.height = "1px";
+        inp.style.opacity = "0";
+        inp.setAttribute("aria-hidden", "true");
+        document.body.appendChild(inp);
+        g_ftBackupFileInput = inp;
+        inp.addEventListener("change", function () {
+            var f = (inp.files && inp.files[0]) ? inp.files[0] : null;
+            try { inp.value = ""; } catch (e1) { }
+            if (!f) return;   // 取消：不做任何处理
+            ftResolvePickedBackupPath(f, function (path) {
+                if (path) ftImportBackupChosen(path);
+            });
+        });
+    }
+    try { inp.value = ""; } catch (e0) { }
+    try { inp.click(); } catch (eDlg) { showToast("打开备份文件选择框失败：" + eDlg, "warn"); }
+}
+
+// Web / 预览环境：File System Access API（新版 Chromium 支持 startIn 默认桌面）→ 隐藏 input 兜底
+function ftPickBackupZipWeb() {
+    if (typeof window.showOpenFilePicker === "function") {
+        try {
+            var pickerOpts = {
+                multiple: false,
+                startIn: "desktop",
+                types: [{ description: "漫嵌备份 (*.zip)", accept: { "application/zip": [".zip"] } }]
+            };
+            var pickPromise = window.showOpenFilePicker(pickerOpts);
+            if (pickPromise && typeof pickPromise.then === "function") {
+                pickPromise.then(function (handles) {
+                    var h = handles && handles[0];
+                    if (!h || typeof h.getFile !== "function") return;
+                    h.getFile().then(function (file) {
+                        ftResolvePickedBackupPath(file, function (path) {
+                            if (path) ftImportBackupChosen(path);
+                        });
+                    }, function () { showToast("读取所选备份文件失败", "warn"); });
+                }, function (err) {
+                    var nm = err && err.name ? String(err.name) : "";
+                    if (nm === "AbortError") return;   // 用户取消
+                    ftPickBackupZipLegacy();
+                });
+                return;
+            }
+        } catch (ePick) { }
+    }
+    ftPickBackupZipLegacy();
+}
+
+// 桌面 CEP 环境：内置 Python 直接 COM 调 IFileOpenDialog（现代样式 + 默认桌面 + zip 过滤）
+// 省去 PowerShell 冷启动与 WinForms 程序集加载（约 1.5s），对话框约 0.2s 弹出
+// 取消返回空字符串，环境不支持/启动失败返回 "__error__" 交给 Web 方式兜底
+function ftPickBackupZipNative(cb) {
+    var cp = null;
+    try { cp = (typeof require === "function") ? require("child_process") : null; } catch (e0) { cp = null; }
+    if (!cp || typeof cp.execFile !== "function") { cb("__error__"); return; }
+    var launch = (window.FTLocalService && window.FTLocalService.pythonLaunch)
+        ? window.FTLocalService.pythonLaunch(ftProgramBaseDir(), {}) : null;
+    if (!launch || !launch.exe) { cb("__error__"); return; }
+    var script = String(ftProgramBaseDir() || "").replace(/\\/g, "/") + "/tools/pick_backup.py";
+    try {
+        cp.execFile(launch.exe, [script],
+            { env: launch.env, windowsHide: true, encoding: "utf8", maxBuffer: 64 * 1024, timeout: 1800000 },
+            function (err, stdout) {
+                var obj = null;
+                try { obj = JSON.parse(String(stdout || "").trim()); } catch (eP) { obj = null; }
+                if (!obj || !obj.ok) { cb("__error__"); return; }
+                cb(String(obj.path || ""));
+            });
+    } catch (eExec) { cb("__error__"); }
+}
+
+// 导入备份：CEP 内优先用系统现代对话框并默认打开桌面；不可用时退回 Web 方式
+function ftPickBackupZip() {
+    ftCleanupBackupTempZip();
+    ftPickBackupZipNative(function (picked) {
+        if (picked === "__error__" || picked === "__unsupported__") { ftPickBackupZipWeb(); return; }
+        if (picked) ftImportBackupChosen(picked);
+    });
+}
+
 $(document).on("click", "#settings_import_btn", function (e) {
     e.preventDefault();
-    var path = "";
-    try {
-        if (window.cep && window.cep.fs && typeof window.cep.fs.showOpenDialogEx === "function") {
-            var r = window.cep.fs.showOpenDialogEx("导入漫嵌备份", "", ["zip"]);
-            path = ftSettingsPickPath(r);
-            if (!path) return;
-        }
-    } catch (eDlg) { path = ""; }
-    if (!path) { showToast("没有选择备份文件", "warn"); return; }
-    var yes = false;
-    try { yes = window.confirm("导入备份会覆盖当前的设置与 Fonts 字体库，确定继续吗？"); } catch (eC) { yes = false; }
-    if (!yes) return;
-    showToast("正在导入备份（设置 + 字体库）…");
-    ftBackupRun("import", path, function (err, obj) {
-        if (err) { showToast("导入备份失败：" + err, "error"); return; }
-        showToast("备份已导入（字体 " + obj.fonts + " 个文件），正在重启面板…", "ok");
-        setTimeout(function () { try { location.reload(); } catch (eRl) { } }, 800);
-    });
+    ftPickBackupZip();
 });
 
 $(document).on("click", "#settings_reset_btn", function (e) {
     e.preventDefault();
-    var yes = false;
-    try {
-        yes = window.confirm("恢复默认设置？\n会把界面语言、主题、标签、OCR 生成图层字体、修补参数等全部重置为默认值。\n不会删除 Fonts 字体库里的字体。");
-    } catch (eC) { yes = false; }
-    if (!yes) return;
-    // 先把“不再回写旧设置”的开关打开：面板重载前 beforeunload 里的 saveSettingsNow 会把旧设置写回去（以前就因此恢不了默认）
-    try { g_settingsResetPending = true; } catch (eFlag) { }
-    if (g_settingsSaveTimer) { clearTimeout(g_settingsSaveTimer); g_settingsSaveTimer = null; }
-    // 写入空对象 {}：loadSettings 读到空设置 → 全部回退默认值；即使中途意外触发保存也会被开关拦住
-    try { ftWriteFileAtomic(getSettingsPath(), "{}"); } catch (eW) { }
-    showToast("已恢复默认设置，正在重启面板…", "ok");
-    setTimeout(function () { try { location.reload(); } catch (eR) { } }, 500);
+    ftShowConfirm("恢复默认", "会清空所有设置、标签分类、OCR 与修补参数，以及 Fonts 字体库里的全部字体（不会卸载 Windows 系统字体）。确定继续吗？", function () {
+        // 二级确认：恢复默认不可撤销，必须再次确认后才真正清空数据
+        ftShowConfirm("再次确认恢复默认", "此操作不可撤销：所有设置、标签分类以及 Fonts 字体库里的全部字体都会被永久清空。确定继续吗？", function () {
+            // 先把“不再回写旧设置”的开关打开：面板重载前 beforeunload 里的 saveSettingsNow 会把旧设置写回去
+            try { g_settingsResetPending = true; } catch (eFlag) { }
+            if (g_settingsSaveTimer) { clearTimeout(g_settingsSaveTimer); g_settingsSaveTimer = null; }
+            // 删除全部配置与 Fonts 字体库内容；getFontsFolderPath 会保留空的 Fonts 文件夹
+            ftRmContents(getConfigDir());
+            ftRmContents(getFontsFolderPath());
+            // 写入只保留「标签分类为空」的极简设置：重载后不会自动补回默认的 语言 / 厂商 / 自定义 大类，
+            // 与主界面隐藏分类栏、筛选栏设置里的标签分类列表为空保持一致；其余设置项全部走默认值
+            try { ftWriteFileAtomic(getSettingsPath(), JSON.stringify({ tagSchemaVersion: 2, tagGroups: [] })); } catch (eSet) { }
+            // 立即隐藏标签筛选栏（字体库已清空，重载后也会保持空库状态）
+            try { document.body.classList.add("ft-lib-empty"); } catch (eEmpty) { }
+            setTimeout(function () { try { location.reload(); } catch (eR) { } }, 500);
+        }, null, { danger: true });
+    }, null, { danger: true });
 });

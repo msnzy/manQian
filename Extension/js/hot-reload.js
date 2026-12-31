@@ -86,7 +86,7 @@
 
         lastStamp = cur;
         reloading = true;
-        console.log("[漫嵌] 检测到文件更新，正在热重载面板…");
+        ftDebug("[漫嵌] 检测到文件更新，正在热重载面板…");
         flushState();
         try {
             window.location.reload();

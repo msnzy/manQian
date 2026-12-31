@@ -287,7 +287,7 @@
             var list = inflight[spec.name] || [];
             delete inflight[spec.name];
             for (var i = 0; i < list.length; i++) {
-                try { list[i](err, result); } catch (eCb) { console.log("[漫嵌] 服务回调异常：" + eCb); }
+                try { list[i](err, result); } catch (eCb) { ftDebug("[漫嵌] 服务回调异常：" + eCb); }
             }
         }
 
@@ -311,7 +311,39 @@
         var logFile = spec.logFile || (spec.name + ".log");
 
         function healthMatches(obj) {
-            return !!(obj && obj.ok && (!spec.serviceName || obj.service === spec.serviceName));
+            if (!(obj && obj.ok && (!spec.serviceName || obj.service === spec.serviceName))) return false;
+            // 接口版本检查：旧进程缺少新接口（如 /detect）时视为不匹配，自动换新进程
+            if (spec.minApi && !(Number(obj.api || 0) >= Number(spec.minApi))) return false;
+            return true;
+        }
+
+        // 结束监听在指定端口的旧服务进程（仅用于确认是本服务的旧版本，避免残留占用内存）
+        function killPortBestEffort(port, cb) {
+            var done = function () { if (typeof cb === "function") { var f = cb; cb = null; try { f(); } catch (eCb) { } } };
+            try {
+                if (typeof process !== "undefined" && process && process.platform === "win32" &&
+                    cpMod && typeof cpMod.exec === "function") {
+                    cpMod.exec("netstat -ano -p tcp", { windowsHide: true, timeout: 5000 }, function (e, stdout) {
+                        try {
+                            if (!e && stdout) {
+                                var lines = String(stdout).split(/\r?\n/);
+                                for (var i = 0; i < lines.length; i++) {
+                                    var m = lines[i].match(/127\.0\.0\.1:(\d+)\s+\S+\s+LISTENING\s+(\d+)/i);
+                                    if (m && parseInt(m[1], 10) === Number(port)) {
+                                        try {
+                                            cpMod.exec("taskkill /F /PID " + m[2], { windowsHide: true, timeout: 5000 }, function () { done(); });
+                                            return;
+                                        } catch (eK) { }
+                                    }
+                                }
+                            }
+                        } catch (eP) { }
+                        done();
+                    });
+                    return;
+                }
+            } catch (e) { }
+            done();
         }
         function healthReady(obj) {
             return healthMatches(obj) && (!spec.ready || !!spec.ready(obj));
@@ -374,7 +406,7 @@
                 });
             }
             if (child && typeof child.unref === "function") child.unref();
-            console.log("[漫嵌] 已启动 " + (spec.label || spec.name) + " 服务进程（" + cand.exe +
+            ftDebug("[漫嵌] 已启动 " + (spec.label || spec.name) + " 服务进程（" + cand.exe +
                 (cand.bundled ? "，内置运行时" : "") + "，端口 " + port + "）");
             var deadline = Date.now() + timeoutMs;
             (function poll() {
@@ -435,7 +467,7 @@
                             return;
                         }
                         errors.push((cand.label || cand.exe) + "：" + errS.message);
-                        console.log("[漫嵌] " + (spec.label || spec.name) + " 启动失败（" + cand.exe + "）：" + errS.message);
+                        ftDebug("[漫嵌] " + (spec.label || spec.name) + " 启动失败（" + cand.exe + "）：" + errS.message);
                         nextCandidate();
                     });
                 });
@@ -450,6 +482,12 @@
         }
         // 先复用已运行的同令牌同服务进程；否则重新启动（自动选新端口，避开被占用的端口）
         requestJson(savedPort, "GET", healthPath, null, token, 1200, function (err, obj) {
+            if (!err && obj && obj.ok && (!spec.serviceName || obj.service === spec.serviceName) && !healthMatches(obj)) {
+                // 旧版本服务（例如还没有 /detect 接口）：结束旧进程后启动新服务
+                ftDebug("[漫嵌] 检测到旧版 " + (spec.label || spec.name) + " 服务（端口 " + savedPort + "），正在重启…");
+                killPortBestEffort(savedPort, function () { startFresh(); });
+                return;
+            }
             if (!err && healthMatches(obj)) {
                 if (healthReady(obj)) {
                     finish(null, { port: savedPort, health: obj, reused: true });

@@ -1,7 +1,7 @@
-﻿# 重建自包含推理运行时 Extension\runtime\python 与内置离线模型 Extension\ocr\models
+﻿# 重建自包含推理运行时 Extension\runtime\python 与内置离线模型 Extension\model\ocr\models
 # 需要本机已安装 Python 3.11（含 requirements-runtime.lock 中的依赖）；不会联网下载。
 param(
-    [string]$PythonHome = "C:\Users\<用户名>\AppData\Local\Programs\Python\Python311",
+    [string]$PythonHome = "C:\Users\msnzy\AppData\Local\Programs\Python\Python311",
     [string]$ModelsCache = (Join-Path $env:APPDATA "mang\models")
 )
 $ErrorActionPreference = "Stop"
@@ -27,7 +27,7 @@ $pth = Join-Path $dst "Lib\site-packages\pywin32.pth"
 if (Test-Path -LiteralPath $pth) { Remove-Item -LiteralPath $pth -Force }
 
 # 复制离线 PP-OCRv6 模型（已存在则跳过）
-$modelDst = Join-Path $program "ocr\models"
+$modelDst = Join-Path $program "model\ocr\models"
 New-Item -ItemType Directory -Path $modelDst -Force | Out-Null
 foreach ($name in @("PP-OCRv6_medium_det_safetensors", "PP-OCRv6_medium_rec_safetensors")) {
     $target = Join-Path $modelDst $name

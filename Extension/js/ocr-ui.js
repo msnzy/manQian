@@ -1,7 +1,7 @@
 /* ============================================================================
  * 漫嵌：OCR 识字页（ocr）
  *
- * 负责 OCR 服务的 HTTP 调用与按需拉起、选区识别、结果卡片、TXT 编辑器、行选中/排序/合并/拆分、
+ * 负责 OCR 服务的 HTTP 调用与按需拉起、选区识别、结果卡片、编辑模式文本编辑、行选中/排序/合并、
  * 右键菜单、字体识别与报告入口、生成文字图层、快捷键与低层轮询清理。
  * 由 js/main.js 按功能拆分而来；脚本按顺序加载于 main.js 之前，仍共享全局函数/变量，
  * 保留原函数名与事件委托，兼容 CEP 11（仅 ES5 语法）。
@@ -15,7 +15,6 @@ var g_ocrData = null;        // 最近一次识别结果（已合并段落）
 var g_ocrBusy = false;       // 正在识别中（防重入）
 var g_ocrReturn = "main";    // 从哪一页进入 OCR 页
 var g_ocrOpenAt = 0;         // 刚打开 OCR 页的时间：屏蔽同一次点击穿透到「开始识别」按钮
-var g_ocrSpawnAt = 0;        // 最近一次拉起 OCR 服务的时间，避免重复启动多个实例
 var g_ocrSelInfo = null;     // 最近一次识别的选区信息（bounds 用于把文字生成在选区原位置）
 var g_ocrGenerating = false; // 正在生成文字图层（防重入）
 var g_ocrTxtMode = false;    // 是否处于 TXT 统一编辑模式
@@ -28,6 +27,15 @@ var g_ocrFontBusy = false;   // 正在右键「识别字体」（防重入）
 var g_ocrReportSpawnAt = 0;  // 最近一次成功打开按需报告服务的时间（仅用于状态记录）
 var g_ocrReportOpening = false; // 正在启动/切换报告页（防止连续点击打开多个浏览器标签页）
 var g_ocrReportPendingRid = ""; // 打开过程中又点了其它字体的「查看详细信息」，等待切换成最新报告
+var g_ocrHealth = null;      // /health 返回的设备信息（用于推理设备状态显示）
+var g_ocrSessionRestored = false;
+var g_ocrSessionSaveTimer = 0;
+// 新增设置项默认值：g_settings 整体序列化保存，无需改动 main.js 的加载逻辑
+if (typeof g_settings !== "undefined") {
+    if (g_settings.ocrDevice !== "auto" && g_settings.ocrDevice !== "cpu" && g_settings.ocrDevice !== "gpu") {
+        g_settings.ocrDevice = "auto";
+    }
+}
 
 function ocrNodeRequire(name) {
     try { return require(name); } catch (e) { return null; }
@@ -40,14 +48,6 @@ function ocrExtensionRoot() {
     }
     return String(cs.getSystemPath(SystemPath.EXTENSION) || "")
         .replace(/\\/g, "/").replace(/\/+$/, "");
-}
-
-// 归一化内置运行时路径（兼容旧调用方；实际解析逻辑在 js/local-service.js）
-function ocrBundledPythonInfo() {
-    if (!window.FTLocalService || !window.FTLocalService.pythonLaunch) return null;
-    var launch = window.FTLocalService.pythonLaunch(ocrExtensionRoot());
-    if (!launch) return null;
-    return { exe: launch.exe, home: (launch.env && launch.env.PYTHONHOME) || "" };
 }
 
 function ocrPythonLaunch() {
@@ -153,6 +153,81 @@ function ocrHttp(method, path, bodyObj, timeoutMs, cb) {
     ocrHttpPort(FT_OCR_PORT, method, path, bodyObj, timeoutMs, cb);
 }
 
+// ---------- 推理设备（auto / cpu / gpu，与修补页一致） ----------
+function ocrDeviceGet() {
+    var d = (typeof g_settings !== "undefined") ? g_settings.ocrDevice : "auto";
+    return (d === "cpu" || d === "gpu") ? d : "auto";
+}
+
+function ocrDeviceRender() {
+    var pref = ocrDeviceGet();
+    var h = g_ocrHealth;
+    var gpuOk = !!(h && h.cuda_available);
+    $(".page8 .ocrset_dev_seg .rp_seg_btn").each(function () {
+        var d = String($(this).attr("data-device") || "auto");
+        $(this).toggleClass("on", d === pref);
+        if (d === "gpu") {
+            $(this).prop("disabled", !!h && !gpuOk).toggleClass("is-disabled", !!h && !gpuOk);
+            $(this).attr("title", gpuOk ? "使用 NVIDIA GPU（CUDA）推理，速度更快"
+                : (h ? "当前运行时为 CPU 版 PyTorch（或没有可用显卡），GPU 不可用" : "正在检测 GPU…"));
+        }
+    });
+    var $notes = $("#ocr_device_note");
+    if (!$notes.length) return;
+    $(".ocrset_dev_status").removeClass("ok warn");
+    $notes.removeClass("ok warn");
+    if (!h) { $notes.attr("title", "").text("正在检测推理设备…"); return; }
+    var fullName = String(h.device_name || "CUDA");
+    var shortName = fullName.replace(/^NVIDIA\s+/i, "").replace(/\s*\(.*$/, "");
+    var cls = "";
+    if (gpuOk) {
+        if (h.device === "cuda") {
+            cls = "ok";
+            $notes.attr("title", "GPU · " + fullName + " · 已启用 CUDA 加速")
+                .text("GPU · " + shortName + " · CUDA 加速");
+        } else if (pref === "cpu") {
+            $notes.attr("title", "已手动指定 CPU 推理").text("CPU · 已手动指定");
+        } else {
+            $notes.attr("title", "当前 CPU，下次识别将自动切换 GPU").text("CPU · 下次识别将使用 GPU");
+        }
+    } else {
+        cls = "warn";
+        $notes.attr("title", "内置运行时为 CPU 版 PyTorch，GPU 不可用")
+            .text("CPU · 当前运行时不支持 GPU");
+    }
+    if (cls) {
+        $(".ocrset_dev_status").addClass(cls);
+        $notes.addClass(cls);
+    }
+}
+
+function ocrDeviceNoteDevice(res) {
+    if (!res || (!res.device && !res.device_pref)) return;
+    if (!g_ocrHealth) g_ocrHealth = {};
+    if (res.device) g_ocrHealth.device = res.device;
+    if (res.device_name) g_ocrHealth.device_name = res.device_name;
+    if (res.device_pref) g_ocrHealth.device_pref = res.device_pref;
+    if (typeof res.cuda_available === "boolean") g_ocrHealth.cuda_available = res.cuda_available;
+    ocrDeviceRender();
+}
+
+function ocrDeviceSet(pref) {
+    pref = (pref === "cpu" || pref === "gpu") ? pref : "auto";
+    g_settings.ocrDevice = pref;
+    if (typeof saveSettingsNow === "function") saveSettingsNow();
+    ocrDeviceRender();
+    ensureOcrServer(function () { }, function (err) {
+        if (err) { showToast("切换设备失败：" + err.message, "error"); return; }
+        ocrHttp("POST", "/device", { device: pref }, 15000, function (err2, res) {
+            if (err2 || !res || !res.ok) {
+                showToast("切换设备失败：" + ((err2 && err2.message) || (res && res.error) || "未知错误"), "error");
+                return;
+            }
+            ocrDeviceNoteDevice(res);
+        });
+    });
+}
+
 // 确保 OCR 服务可用（统一由 local-service.js 管理：动态端口、令牌、运行时快速回退）
 // progress 参数保留用于兼容旧调用（不再显示任何进度文案）
 function ocrServerSpec() {
@@ -160,12 +235,15 @@ function ocrServerSpec() {
         name: "ocr",
         label: "OCR",
         serviceName: "manqian-ocr",
-        script: ocrExtensionRoot() + "/ocr/ocr_server.py",
+        script: ocrExtensionRoot() + "/model/ocr/ocr_server.py",
         extensionRoot: ocrExtensionRoot(),
         configDir: getConfigDir(),
         stateKey: "ocrPort",
         logFile: "ocr-server.log",
         healthPath: "/health",
+        // 需要支持 /ocr 的 crop 参数与省略号规范化（api >= 7）；旧进程不匹配会自动重启换新
+        minApi: 7,
+        extraEnv: { FONTAGS_OCR_DEVICE: ocrDeviceGet() },
         ready: function (obj) { return !!(obj && obj.ok && obj.ready); },
         fatal: function (obj) { return (obj && obj.error) ? String(obj.error) : ""; },
         startupTimeoutMs: 30000
@@ -183,6 +261,7 @@ function ensureOcrServer(progress, cb) {
         if (window.__ftAppUnloading) return;
         if (err) { cb(err); return; }
         FT_OCR_PORT = res.port;
+        if (res && res.health) ocrDeviceNoteDevice(res.health);
         cb(null, res.health);
     });
 }
@@ -196,6 +275,17 @@ function ocrSpawnServer() {
 // ---------- 段落合并：把同一句话被折行 / 分列切开的碎片合成一段 ----------
 // 服务端已经做了初步合并（块内用 \n 保留折行）；这里统一把折行拼成连续文字，
 // 再按几何位置把仍然分开的相邻行 / 列合并成同一段，保证「一句话跨两行」只出现一条结果。
+function ocrIsPunctOnlyText(text) {
+    var s = String(text === undefined || text === null ? "" : text).replace(/\s+/g, "");
+    if (!s) return false;
+    return !/[0-9A-Za-z\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(s);
+}
+
+// 把连续的点/省略号收成一个三点省略号「…」，避免 OCR 把三点的「...」显示成六点「……」
+function ocrCollapseEllipsis(text) {
+    return String(text === undefined || text === null ? "" : text).replace(/(?:\.{3,}|．{3,}|…+|‥+)/g, "…");
+}
+
 function ocrJoinTextPieces(a, b, vertical) {
     a = String(a === undefined || a === null ? "" : a).replace(/^\s+|\s+$/g, "");
     b = String(b === undefined || b === null ? "" : b).replace(/^\s+|\s+$/g, "");
@@ -256,7 +346,7 @@ function ocrFinalizeParagraphs(paragraphs, res) {
         var box = p.box || null;
         if (box) box = [Math.round(box[0]), Math.round(box[1]), Math.round(box[2]), Math.round(box[3])];
         var item = {
-            text: p.text,
+            text: ocrCollapseEllipsis(p.text),
             score: Number(p.score) || 0,
             vertical: !!p.vertical,
             box: box,
@@ -266,7 +356,6 @@ function ocrFinalizeParagraphs(paragraphs, res) {
         if (p.lines && p.lines.length > 1) item.lineTexts = p.lines.slice(0);
         if (p.imageId) item.imageId = p.imageId;   // 对应 /ocr 缓存中的选区原图
         if (p.fontMatch && p.fontMatch.name) item.fontMatch = p.fontMatch;
-        if (p.style) item.style = p.style;         // 原稿样式：颜色 / 描边 / 斜体 / 旋转
         out.push(item);
     }
     var result = res || {};
@@ -275,38 +364,13 @@ function ocrFinalizeParagraphs(paragraphs, res) {
     return result;
 }
 
-// 清洗 /ocr 返回的 style（生成文字图层时用来还原原稿颜色 / 描边 / 斜体 / 旋转）
-function ocrCleanStyle(st) {
-    if (!st || typeof st !== "object") return null;
-    var out = { fill: null, stroke: null, italic: false, skew: 0, rotation: 0, bold: 0 };
-    function rgb3(a) {
-        if (!$.isArray(a) || a.length < 3) return null;
-        return [Math.max(0, Math.min(255, Math.round(Number(a[0]) || 0))),
-                Math.max(0, Math.min(255, Math.round(Number(a[1]) || 0))),
-                Math.max(0, Math.min(255, Math.round(Number(a[2]) || 0)))];
-    }
-    try {
-        out.fill = rgb3(st.fill);
-        if (st.stroke && st.stroke.on) {
-            var sc = rgb3(st.stroke.color);
-            var w = Number(st.stroke.width) || 0;
-            if (sc && w > 0) out.stroke = { on: true, color: sc, width: Math.max(0.5, Math.min(40, w)) };
-        }
-        out.italic = !!st.italic;
-        out.skew = Number(st.skew) || 0;
-        out.rotation = Number(st.rotation) || 0;
-        out.bold = Number(st.bold) || 0;
-    } catch (e) { return null; }
-    return out;
-}
-
 function ocrNormalizeParagraphs(res) {
     var src = (res && res.lines) ? res.lines : [];
     var items = [];
     for (var i = 0; i < src.length; i++) {
         var ln = src[i] || {};
         var rawLines = ocrSplitRawLines(ln.text);
-        var text = ocrFlattenText(ln.text, !!ln.vertical);
+        var text = ocrCollapseEllipsis(ocrFlattenText(ln.text, !!ln.vertical));
         if (!text) continue;
         if (!rawLines.length) rawLines = [text];
         var box = ($.isArray(ln.box) && ln.box.length >= 4)
@@ -324,11 +388,14 @@ function ocrNormalizeParagraphs(res) {
             fontPx: Number(ln.fontPx) || (ln.vertical ? w : h),
             imageId: String((res && res.imageId) || ln.imageId || ""),
             fontMatch: (ln.fontMatch && ln.fontMatch.name) ? ln.fontMatch : null,
-            style: ocrCleanStyle(ln.style),
             _w: w,
             _h: h,
             _idx: i
         });
+        // 单独的标点碎片（如竖排中的 ？ ～ ！ —）容易被误判成横排：竖长框按竖排处理
+        if (!items[items.length - 1].vertical && box && ocrIsPunctOnlyText(text) && h >= w * 1.15) {
+            items[items.length - 1].vertical = true;
+        }
     }
     if (items.length <= 1) return ocrFinalizeParagraphs(items, res);
 
@@ -350,14 +417,20 @@ function ocrNormalizeParagraphs(res) {
             if (!items[j].box) continue;
             if (!!items[i].vertical !== !!items[j].vertical) continue;
             var A = items[i], B = items[j];
+            var punctOnly = ocrIsPunctOnlyText(A.text) || ocrIsPunctOnlyText(B.text);
             if (!A.vertical) {
-                // 横排：上下相邻的两行
+                // 横排：上下相邻的两行，或同一行里被切开的标点碎片
                 var acy = (A.box[1] + A.box[3]) / 2;
                 var bcy = (B.box[1] + B.box[3]) / 2;
                 var U = (acy <= bcy) ? A : B;
                 var L = (acy <= bcy) ? B : A;
                 var mh = Math.max(U._h, L._h);
                 var vgap = L.box[1] - U.box[3];
+                if (punctOnly && Math.abs(acy - bcy) <= mh * 0.65) {
+                    var hgap = Math.max(0, Math.max(A.box[0], B.box[0]) - Math.min(A.box[2], B.box[2]));
+                    if (hgap <= mh * 2.2) union(i, j);
+                    continue;
+                }
                 if (vgap < -0.65 * mh || vgap > 2.0 * mh) continue;
                 var xov = Math.max(0, Math.min(U.box[2], L.box[2]) - Math.max(U.box[0], L.box[0]));
                 var minw = Math.max(1, Math.min(U._w, L._w));
@@ -377,11 +450,11 @@ function ocrNormalizeParagraphs(res) {
                 var unit = Math.max(4, (R.fontPx + Lc.fontPx) / 2 || R._w);
                 // 右列在左列右边：两列之间的水平间距 = 右列左边缘 - 左列右边缘
                 var gapX = R.box[0] - Lc.box[2];
-                if (gapX < -0.65 * unit || gapX > 1.7 * unit) continue;
+                if (gapX < -0.65 * unit || gapX > (punctOnly ? 2.2 : 1.7) * unit) continue;
                 var yov = Math.max(0, Math.min(R.box[3], Lc.box[3]) - Math.max(R.box[1], Lc.box[1]));
                 var minh = Math.max(1, Math.min(R._h, Lc._h));
                 var topDiff = Math.abs(R.box[1] - Lc.box[1]);
-                if (yov / minh >= 0.25 || topDiff <= 1.6 * unit) union(i, j);
+                if (yov / minh >= (punctOnly ? 0.12 : 0.25) || topDiff <= (punctOnly ? 2.0 : 1.6) * unit) union(i, j);
             }
         }
     }
@@ -406,10 +479,8 @@ function ocrNormalizeParagraphs(res) {
         var scoreW = 0, totalW = 0;
         var boxes = [], fpxList = [], allLines = [], fontMatches = [];
         var groupImageId = "";
-        var bestStyle = null, bestStyleLen = -1;
         for (var k = 0; k < parts.length; k++) {
             var p = parts[k];
-            if (p.style && p.text.length > bestStyleLen) { bestStyle = p.style; bestStyleLen = p.text.length; }
             if (!groupImageId && p.imageId) groupImageId = p.imageId;
             text = ocrJoinTextPieces(text, p.text, vertical);
             if (p.lines && p.lines.length) {
@@ -435,15 +506,14 @@ function ocrNormalizeParagraphs(res) {
             }
         }
         merged.push({
-            text: text,
+            text: ocrCollapseEllipsis(text),
             lines: allLines,
             score: totalW > 0 ? scoreW / totalW : 0,
             vertical: vertical,
             box: ubox,
             fontPx: ocrMedianNum(fpxList),
             imageId: groupImageId,
-            fontMatch: ocrPickBestFontMatch(fontMatches),
-            style: bestStyle
+            fontMatch: ocrPickBestFontMatch(fontMatches)
         });
     }
     return ocrFinalizeParagraphs(merged, res);
@@ -451,7 +521,6 @@ function ocrNormalizeParagraphs(res) {
 
 // 内联 SVG 图标：不依赖 Font Awesome，渲染更清晰统一
 var OCR_ICO_SCAN = '<svg class="ocr_svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 9h8"/><path d="M8 12.5h5"/><path d="M8 16h8"/></svg>';
-var OCR_ICO_REFRESH = '<svg class="ocr_svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></svg>';
 var OCR_ICO_SPIN = '<svg class="ocr_svg ocr_spin" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg>';
 
 function ocrSyncRunButton() {
@@ -473,13 +542,7 @@ function ocrSyncRunButton() {
     $run.attr("title", "识别 Photoshop 当前选区里的文字（Ctrl+Enter）：每次识别会追加到现有结果下方");
 }
 
-// ----------
-function ocrClonePlain(obj) {
-    if (obj === null || obj === undefined) return null;
-    try { return JSON.parse(JSON.stringify(obj)); } catch (e) { return null; }
-}
-
-// TXT 统一文本编辑框：停靠在右下角，每段带序号（01、02…），可统一编辑所有文字
+// 编辑模式统一文本编辑框：停靠在右下角，每行一段、带序号（1、2、3…），可统一编辑所有文字
 function ocrResizeTextbox() {
     // 高度由 CSS 控制（右下角抽屉式长框），无需按内容调整
 }
@@ -501,7 +564,7 @@ function ocrParagraphLines(ln) {
     return t.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
 }
 
-// TXT 编辑器文本：段落内的多行连续排列，不同段话之间空一行；行号由左侧固定栏单独显示
+// 编辑模式文本：段内多行连续排列，不同段话之间空一行（空行是分段标记）；多个空行退出后自动合并成一个
 function ocrFormatTxtEditor(lines) {
     if (!lines || !lines.length) return "";
     var out = [];
@@ -513,19 +576,18 @@ function ocrFormatTxtEditor(lines) {
     return out.join("\n\n");
 }
 
-// 解析 TXT 编辑器文本：空行分段；段内每行属于同一段话
+// 解析编辑框文本：空行分段；没有空行隔开的多行属于同一段话
 function ocrParseTxtEditor(raw) {
     var src = String(raw === undefined || raw === null ? "" : raw).replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
     var blocks = [];
     var cur = [];
     for (var i = 0; i < src.length; i++) {
-        var line = src[i];
-        var trimmed = String(line).replace(/^\s+|\s+$/g, "");
-        if (!trimmed) {
+        var line = String(src[i]).replace(/^\s+|\s+$/g, "");
+        if (!line) {
             if (cur.length) { blocks.push(cur); cur = []; }
             continue;
         }
-        cur.push(trimmed);
+        cur.push(line);
     }
     if (cur.length) blocks.push(cur);
     return blocks;
@@ -593,12 +655,9 @@ function ocrRenderTxtGutter() {
                 if (mh > 0 && mh >= lh) h = mh;
             }
         }
-        if (String(t).replace(/^\s+|\s+$/g, "") !== "") {
-            num++;
-            html.push('<div class="ocr_txt_ln" style="height:' + h + 'px;">' + num + '</div>');
-        } else {
-            html.push('<div class="ocr_txt_ln empty" style="height:' + h + 'px;"></div>');
-        }
+        // 每一行都编号（包括刚插入的空行）：在 2 和 3 之间换行立即变成 1、2、3、4
+        num++;
+        html.push('<div class="ocr_txt_ln" style="height:' + h + 'px;">' + num + '</div>');
     }
     $inner.html(html.join(""));
     ocrSyncTxtGutterScroll();
@@ -625,7 +684,68 @@ function ocrSyncToolButtons() {
     $("#ocr_empty_state").toggleClass("hide", hasLines);
 }
 
-// TXT 统一编辑：普通模式是模块列表，点 TXT 才切换到统一文本编辑框
+// ---------- OCR 会话按文档持久化（避免中途关面板丢失未生成的识别文本） ----------
+function ocrNodeFs() {
+    try { return (typeof require === "function") ? require("fs") : null; } catch (e) { return null; }
+}
+
+function ocrSessionFilePath() {
+    var dir = (typeof getConfigDir === "function") ? getConfigDir() : "";
+    return dir ? String(dir).replace(/\\/g, "/") + "/ocr-session.json" : "";
+}
+
+function ocrSessionScheduleSave() {
+    if (g_ocrSessionSaveTimer) clearTimeout(g_ocrSessionSaveTimer);
+    g_ocrSessionSaveTimer = setTimeout(function () {
+        g_ocrSessionSaveTimer = 0;
+        ocrSessionSaveNow();
+    }, 400);
+}
+
+function ocrSessionSaveNow() {
+    var fs = ocrNodeFs();
+    var path = ocrSessionFilePath();
+    if (!fs || !path) return;
+    var writeNow = function (key) {
+        try {
+            if (!g_ocrData || !g_ocrData.lines || !g_ocrData.lines.length) {
+                try { fs.unlinkSync(path); } catch (eU) { }
+                return;
+            }
+            var obj = { key: String(key || ""), savedAt: Date.now(), selInfo: g_ocrSelInfo, data: g_ocrData };
+            var tmp = path + ".tmp";
+            fs.writeFileSync(tmp, JSON.stringify(obj), "utf8");
+            fs.renameSync(tmp, path);
+        } catch (e) { }
+    };
+    try {
+        if (typeof cs !== "undefined" && cs && typeof cs.evalScript === "function") {
+            cs.evalScript("ps_getDocSignature()", function (sig) { writeNow(sig); });
+        } else writeNow("");
+    } catch (eCs) { writeNow(""); }
+}
+
+function ocrSessionRestoreAsync() {
+    if (g_ocrSessionRestored) return;
+    g_ocrSessionRestored = true;
+    var fs = ocrNodeFs();
+    var path = ocrSessionFilePath();
+    if (!fs || !path || typeof cs === "undefined" || !cs || typeof cs.evalScript !== "function") return;
+    try {
+        cs.evalScript("ps_getDocSignature()", function (sig) {
+            var raw = "";
+            try { raw = fs.readFileSync(path, "utf8"); } catch (e) { return; }
+            var obj = null;
+            try { obj = JSON.parse(raw); } catch (e2) { return; }
+            if (!obj || !obj.data || !obj.data.lines || !obj.data.lines.length) return;
+            if (String(obj.key || "") !== String(sig || "")) return;
+            g_ocrSelInfo = obj.selInfo || null;
+            renderOcrResults(obj.data);
+        });
+    } catch (e) { }
+}
+
+// 编辑模式：普通模式是模块列表，点「编辑」才切换到统一文本编辑框（空行分段，每行都有编号）
 function ocrSetTxtMode(on) {
     on = !!on;
     if (on === g_ocrTxtMode) return;
@@ -643,10 +763,10 @@ function ocrSetTxtMode(on) {
     $("#ocr_doc").toggleClass("txt-mode", g_ocrTxtMode);
     $("#ocr_result").toggleClass("hide", g_ocrTxtMode);
     $("#ocr_txt_editor").toggleClass("hide", !g_ocrTxtMode);
-    $("#ocr_doc_title").text(g_ocrTxtMode ? "TXT 编辑器" : "识别文本面板");
-    // 右下角按钮：TXT / 完成（图标随状态切换）
+    $("#ocr_doc_title").text(g_ocrTxtMode ? "编辑文本面板" : "识别文本面板");
+    // 右下角按钮：编辑 / 完成（图标随状态切换）
     $("#ocr_txt_toggle").toggleClass("on", g_ocrTxtMode);
-    $("#ocr_txt_toggle").find("span:last").text(g_ocrTxtMode ? "完成" : "TXT");
+    $("#ocr_txt_toggle").find("span:last").text(g_ocrTxtMode ? "完成" : "编辑");
     $("#ocr_txt_toggle .ocr_txt_ico_doc").toggleClass("hide", g_ocrTxtMode);
     $("#ocr_txt_toggle .ocr_txt_ico_done").toggleClass("hide", !g_ocrTxtMode);
     // 左下角按钮：普通模式「生成图层」，TXT 模式变为「保存 TXT」
@@ -660,7 +780,7 @@ function ocrSetTxtMode(on) {
     ocrSyncToolButtons();
     if (g_ocrTxtMode) {
         // 等布局完成后再按实际宽度渲染行号，保证换行也对得齐；
-        // 用可取消的定时器，快速连点 TXT / 完成 时不会堆叠多次行号渲染
+        // 用可取消的定时器，快速连点 编辑 / 完成 时不会堆叠多次行号渲染
         if (g_ocrTxtGutterTimer) clearTimeout(g_ocrTxtGutterTimer);
         g_ocrTxtGutterTimer = setTimeout(function () {
             g_ocrTxtGutterTimer = 0;
@@ -719,17 +839,17 @@ function ocrSyncFromTextbox() {
         var prevText = prev ? ocrParagraphLines(prev).join("\n") : "";
         var same = prev && prevText === t;
         var item = {
+            id: (same && prev && prev.id) ? prev.id : "",
             text: t,
             score: prev ? (Number(prev.score) || 0) : 0,
             vertical: prev ? !!prev.vertical : false,
             box: prev && $.isArray(prev.box) ? prev.box.slice(0) : null,
             absBox: prev && $.isArray(prev.absBox) ? prev.absBox.slice(0) : null,
-            // 手动改过文字后，旧的合并分段已与当前文字不一致，不能再用于「拆分为两段」
-            mergedParts: (same && prev && $.isArray(prev.mergedParts)) ? prev.mergedParts.slice(0) : null,
             fontPx: prev ? (Number(prev.fontPx) || 0) : 0,
             layerId: prev ? (prev.layerId || 0) : 0,
             imageId: prev ? (prev.imageId || "") : "",
-            // 字体识别结果来自原选区图像，TXT 编辑器里改文字不影响，继续沿用
+            origText: prev ? (prev.origText || "") : "",
+            // 字体识别结果来自原选区图像，编辑文字不影响，继续沿用
             fontMatch: prev && prev.fontMatch ? prev.fontMatch : null
         };
         if (same) {
@@ -756,23 +876,6 @@ function ocrSyncFromTextbox() {
 }
 
 // 原稿样式徽标：颜色块 / 描边 / 斜体 / 旋转（生成文字图层时会按这个还原）
-function ocrStyleBadgesHtml(ln) {
-    var st = ln && ln.style;
-    if (!st) return "";
-    var parts = [];
-    if (st.fill) {
-        var hex = "rgb(" + st.fill[0] + "," + st.fill[1] + "," + st.fill[2] + ")";
-        parts.push('<span class="ocr_style_swatch" title="原稿文字颜色" style="background:" + hex + "></span>');
-    }
-    if (st.stroke && st.stroke.on) parts.push('<span class="ocr_style_badge" title="原稿有描边，生成文字图层时会自动加描边">描边</span>');
-    if (st.italic) parts.push('<span class="ocr_style_badge" title="原稿是斜体，生成时用 faux italic 还原">斜体</span>');
-    if (st.rotation && Math.abs(Number(st.rotation)) >= 2.5) {
-        parts.push('<span class="ocr_style_badge" title="原稿整行旋转了 ' + st.rotation + '°，生成时会一起旋转">旋转 ' + st.rotation + '°</span>');
-    }
-    if (!parts.length) return "";
-    return '<span class="ocr_style_badges">' + parts.join("") + '</span>';
-}
-
 // 渲染模块列表：左侧序号 + 拖动柄，右侧文字模块（方向 / 置信度 / 已生成 / 重新生成）
 function ocrRenderCards(lines) {
     if (!lines || !lines.length) {
@@ -804,12 +907,11 @@ function ocrRenderCards(lines) {
             '<div class="ocr_row_top">' +
             '<div class="ocr_text_col">' +
             '<div class="ocr_text_view">' + escapeHtml(showText) + '</div>' +
-            '<textarea class="ocr_text_edit" rows="1" spellcheck="false" style="display:none;"></textarea>' +
+            '<textarea class="ocr_text_edit" rows="1" spellcheck="false" title="Ctrl+Enter 保存 · Esc 取消 · Enter 换行" style="display:none;"></textarea>' +
             '<div class="ocr_row_meta">' +
             '<button type="button" class="ocr_dir_btn' + (ln.vertical ? " vertical" : "") + '" title="点击切换横排 / 竖排（生成文字图层时生效）">' + (ln.vertical ? "竖排" : "横排") + '</button>' +
-            (score > 0 ? '<span class="ocr_conf' + (low ? " low" : "") + '" title="' + (low ? "识别置信度较低，建议核对" : "文字识别置信度") + '"><i class="fa ' + (low ? "fa-exclamation-circle" : "fa-check-circle") + '"></i>' + score + '%</span>' : '') +
-            '<span class="ocr_done_badge' + (ln.layerId ? " on" : "") + '" title="已生成 Photoshop 文字图层"><i class="fa fa-check-circle"></i>已生成</span>' +
-            ocrStyleBadgesHtml(ln) +
+            (score > 0 ? '<span class="ocr_conf' + (low ? " low" : "") + '" title="' + (low ? "识别置信度较低，建议核对" : "文字识别置信度") + '"><i class="fa ' + (low ? "fa-exclamation-circle" : "fa-check-circle-o") + '"></i>' + score + '%</span>' : '') +
+            '<span class="ocr_done_badge' + (ln.layerId ? " on" : "") + '" title="已生成 Photoshop 文字图层"><i class="fa fa-check-circle-o"></i>已生成</span>' +
             '</div>' +
             '</div>' +
             ocrFontHintHtml(ln, i) +
@@ -820,6 +922,7 @@ function ocrRenderCards(lines) {
     }
     $("#ocr_result").html(html.join(""));
     ocrApplyRowSelection();
+    ocrSessionScheduleSave();
 }
 
 // 放在每段文本右上角的字体推测提示（去掉 Aa 图标、无卡片底色，融入行背景）
@@ -882,7 +985,7 @@ function ocrReportEnsureAndSelect(rid, cb) {
         name: "report",
         label: "字体报告",
         serviceName: "manqian-report",
-        script: ocrExtensionRoot() + "/ocr/report_server.py",
+        script: ocrExtensionRoot() + "/model/ocr/report_server.py",
         extensionRoot: ocrExtensionRoot(),
         configDir: getConfigDir(),
         stateKey: "reportPort",
@@ -987,6 +1090,7 @@ function renderOcrIdle() {
     $("#ocr_textbox").val("");
     ocrSyncRunButton();
     ocrSyncToolButtons();
+    ocrSessionRestoreAsync();
 }
 
 function renderOcrResults(res) {
@@ -1042,13 +1146,6 @@ function ocrMergeLines(idxA, idxB) {
     var i1 = Math.min(idxA, idxB), i2 = Math.max(idxA, idxB);
     if (i1 === i2 || !lines[i1] || !lines[i2]) return;
     var first = lines[i1], second = lines[i2];
-    // 记录合并前的分段，方便右键「拆分为两段」还原
-    var parts = [];
-    if (first.mergedParts && first.mergedParts.length) parts = parts.concat(first.mergedParts);
-    else parts.push(String(first.text || ""));
-    if (second.mergedParts && second.mergedParts.length) parts = parts.concat(second.mergedParts);
-    else parts.push(String(second.text || ""));
-    first.mergedParts = parts;
     var t1 = String(first.text || ""), t2 = String(second.text || "");
     var w1 = Math.max(1, t1.length), w2 = Math.max(1, t2.length);
     first.score = ((Number(first.score) || 0) * w1 + (Number(second.score) || 0) * w2) / (w1 + w2);
@@ -1080,71 +1177,6 @@ function ocrMergeLines(idxA, idxB) {
     var mergedFm = ocrPickBestFontMatch([first.fontMatch, second.fontMatch]);
     if (mergedFm) first.fontMatch = mergedFm;
     lines.splice(i2, 1);
-    g_ocrData.count = lines.length;
-    renderOcrResults(g_ocrData);
-}
-
-function ocrPickSplitPos(text) {
-    var n = text.length;
-    if (n <= 1) return -1;
-    var mid = Math.floor(n / 2);
-    var punct = /[，。！？、；：,.!?;:）)】」』\s]/;
-    for (var d = 0; d < mid; d++) {
-        var p1 = mid + d;
-        if (p1 < n && p1 > 0 && punct.test(text.charAt(p1 - 1))) return p1;
-        var p2 = mid - d;
-        if (p2 > 0 && p2 < n && punct.test(text.charAt(p2 - 1))) return p2;
-    }
-    return mid;
-}
-
-function ocrSplitLine(idx) {
-    if (g_ocrBusy || !g_ocrData || !g_ocrData.lines) return;
-    var lines = g_ocrData.lines;
-    var ln = lines[idx];
-    if (!ln) return;
-    var text = String(ln.text || "");
-    if (text.length < 2) { showToast("文字太短，无法拆分", "warn"); return; }
-    var firstText = "", secondText = "", restParts = null;
-    if (ln.mergedParts && ln.mergedParts.length >= 2) {
-        var firstPart = String(ln.mergedParts[0] || "");
-        var rest = ln.mergedParts.slice(1);
-        var joined = "";
-        for (var rp = 0; rp < rest.length; rp++) joined = ocrJoinTextPieces(joined, rest[rp], ln.vertical);
-        if (firstPart && joined) {
-            firstText = firstPart;
-            secondText = joined;
-            restParts = rest;
-        }
-    }
-    if (!firstText || !secondText) {
-        var pos = ocrPickSplitPos(text);
-        if (pos <= 0 || pos >= text.length) { showToast("文字太短，无法拆分", "warn"); return; }
-        firstText = text.substring(0, pos).replace(/^\s+|\s+$/g, "");
-        secondText = text.substring(pos).replace(/^\s+|\s+$/g, "");
-        restParts = null;
-    }
-    if (!firstText || !secondText) { showToast("文字太短，无法拆分", "warn"); return; }
-    var box = ln.box && ln.box.length >= 4 ? ln.box.slice(0) : null;
-    var absBox = ln.absBox && ln.absBox.length >= 4 ? ln.absBox.slice(0) : null;
-    var second = {
-        text: secondText,
-        score: Number(ln.score) || 0,
-        vertical: !!ln.vertical,
-        box: box ? box.slice(0) : null,
-        absBox: absBox ? absBox.slice(0) : null,
-        mergedParts: restParts && restParts.length > 1 ? restParts.slice(0) : null,
-        fontPx: Number(ln.fontPx) || 0,
-        layerId: 0,
-        imageId: ln.imageId || "",
-        // 拆分出来的两半来自同一行原始图像，字体识别结果一致沿用
-        fontMatch: ln.fontMatch ? ocrClonePlain(ln.fontMatch) : null,
-        style: ln.style ? ocrClonePlain(ln.style) : null
-    };
-    ln.text = firstText;
-    ln.mergedParts = null;
-    try { delete ln.lineTexts; } catch (eLT) { ln.lineTexts = null; }
-    lines.splice(idx + 1, 0, second);
     g_ocrData.count = lines.length;
     renderOcrResults(g_ocrData);
 }
@@ -1218,6 +1250,7 @@ function ocrRecognizeFont(idx) {
                 finishFont("字体识别失败：" + (res.error || "未知错误"));
                 return;
             }
+            ocrDeviceNoteDevice(res);
             var fm = res.fontMatch;
             if (!fm || !fm.name) {
                 finishFont("字体识别失败：没有返回结果");
@@ -1364,7 +1397,6 @@ $(document).on("click", ".ocr_ctx_item", function () {
     if (act === "locate") ocrLocateLine(idx);
     else if (act === "font") ocrRecognizeFont(idx);
     else if (act === "regen") ocrGenerateLayers(idx);
-    else if (act === "split") ocrSplitLine(idx);
     else if (act === "edit") {
         var $row = $('.ocr_line[data-idx="' + idx + '"]');
         if ($row.length) ocrStartLineEdit($row.find(".ocr_text_view"));
@@ -1723,7 +1755,8 @@ function ocrResizeLineEdit($edit) {
     try {
         el.style.height = "auto";
         var h = el.scrollHeight;
-        if (h > 0) el.style.height = Math.max(34, h) + "px";
+        // scrollHeight 不含上下边框（box-sizing: border-box），补 2px 避免多行时末行被裁
+        if (h > 0) el.style.height = Math.max(26, h + 2) + "px";
     } catch (e) { }
 }
 
@@ -1733,13 +1766,17 @@ function ocrStartLineEdit($view) {
     if (!$row.length || $row.hasClass("editing")) return;
     var $edit = $row.find(".ocr_text_edit");
     var text = $view.text() || "";
+    // 原文保持显示不隐藏、不重排；输入框在原文后面出现，文字零位移
     $row.addClass("editing");
-    $view.hide();
     $edit.val(text).show();
     ocrResizeLineEdit($edit);
     try {
         $edit[0].focus();
-        $edit[0].select();
+        // 光标落在末尾，不自动全选：避免进入编辑就出现一整块刺眼的选中高亮
+        var len = ($edit.val() || "").length;
+        if ($edit[0].setSelectionRange) {
+            try { $edit[0].setSelectionRange(len, len); } catch (eSel) { }
+        }
     } catch (e) {
         try { $edit.focus(); } catch (e2) { }
     }
@@ -1770,10 +1807,8 @@ function ocrFinishLineEdit($row, cancel) {
     var changed = !cancel && val !== oldText;
     if (changed && ln) {
         ln.text = val;
-        // 文字被手动修改后不再沿用原稿折行，生成时按选区框自动重新折行；
-        // 合并前的分段记录也一并作废，否则之后「拆分为两段」会还原成改字前的旧内容
+        // 文字被手动修改后不再沿用原稿折行，生成时按选区框自动重新折行
         try { delete ln.lineTexts; } catch (eLT) { ln.lineTexts = null; }
-        try { delete ln.mergedParts; } catch (eMP) { ln.mergedParts = null; }
     }
     if (!cancel && ln) {
         try { delete ln._isNew; } catch (eDel) { ln._isNew = false; }
@@ -1843,7 +1878,12 @@ function runOcrSelection() {
                     showToast(msgErr, "error");
                     return;
                 }
-                ocrHttp("POST", "/ocr", { clipboard: true, max_side: 1800 }, 300000, function (err2, res, raw, status) {
+                var reqBody = {
+                    clipboard: true, max_side: 1800,
+                    origin: info.origin || [0, 0],
+                    origSize: info.origSize || [info.width, info.height]
+                };
+                ocrHttp("POST", "/ocr", reqBody, 300000, function (err2, res, raw, status) {
                     ocrSetBusy(false);
                     if (err2 || !res) {
                         var m1 = "OCR 请求失败：" + (err2 ? err2.message : ("HTTP " + status));
@@ -1855,9 +1895,15 @@ function runOcrSelection() {
                         showToast(m2, "error");
                         return;
                     }
-                    // 防止其他程序刚好改写剪贴板，导致识别到不属于选区的内容
-                    if (info.width && res.width && info.height && res.height &&
-                        (Math.abs(res.width - info.width) > 2 || Math.abs(res.height - info.height) > 2)) {
+                    ocrDeviceNoteDevice(res);
+                    // 防止其他程序刚好改写剪贴板，导致识别到不属于选区的内容：
+                    // 优先用剪贴板实际尺寸（含外扩）与 copyWidth/copyHeight 比对；旧服务回退原选区尺寸
+                    var chkW = info.copyWidth || info.width;
+                    var chkH = info.copyHeight || info.height;
+                    var gotW = res.clipWidth || res.width;
+                    var gotH = res.clipHeight || res.height;
+                    if (chkW && gotW && chkH && gotH &&
+                        (Math.abs(gotW - chkW) > 2 || Math.abs(gotH - chkH) > 2)) {
                         var mSize = "读取到的剪贴板内容与选区不一致，请重试";
                         showToast(mSize, "warn");
                         return;
@@ -1920,6 +1966,8 @@ function openOcrPage() {
     } catch (eLasso) { }
     // 提前把 OCR 引擎拉起来，用户点「开始识别」时更快
     setTimeout(function () { ocrSpawnServer(); }, 300);
+    // 预取 Photoshop 当前可用字体表，生成文字图层选字体时优先挑 PS 真正已加载的字重
+    try { ocrPsFontMapRefresh(); } catch (ePsMap) { }
 }
 
 // 鼠标在 OCR 入口停留约 0.5 秒时静默预热本地 OCR 服务（不打开页面、不弹提示；
@@ -1977,61 +2025,247 @@ function ocrFontIsChinese(f) {
     return String(f.lang || "").indexOf("中") >= 0;
 }
 
-// 生成文字图层使用的字体：优先用设置页 OCR 生成图层字体；未设置或该字体已不可用时，
-// 「自动」优先用上次生成文字时实际用到的字体（ocrGenerateFontLast），
-// 否则退回：当前选中的字体 → 中文字体 → 任意字体；采用后记下本次用到的字体
-function ocrPickGenerateFont() {
+// ---------- Photoshop 当前可用字体表缓存（OCR 选字避免挑中「Fonts 里有文件但系统/PS 未加载」的字重） ----------
+var g_psFontPsReady = false;
+var g_psFontPsMap = {};
+var g_psFontPsAt = 0;
+
+function ocrPsFontMapRefresh(cb) {
+    var done = (typeof cb === "function") ? cb : function () { };
+    if (typeof cs === "undefined" || !cs || typeof cs.evalScript !== "function") { done(false); return; }
     try {
-        if (typeof fontages === "undefined" || !fontages || !fontages.list) return "";
-        function psAvailable(ps) {
-            if (!ps) return null;
-            var f = null;
-            try {
-                if (typeof fontages.findByPSName === "function") f = fontages.findByPSName(ps);
-            } catch (ePs) { f = null; }
-            return (f && f.postScriptName) ? String(f.postScriptName) : null;
-        }
-        var chosen = null;
-        // 1) 设置页明确选定的字体
-        chosen = psAvailable(String((g_settings && g_settings.ocrGenerateFont) || ""));
-        // 2) 自动：优先上次使用的字体
-        if (!chosen) chosen = psAvailable(String((g_settings && g_settings.ocrGenerateFontLast) || ""));
-        // 3) 当前选中的字体
-        if (!chosen) {
-            var picked = Object.keys(g_pickfont || {});
-            for (var p = 0; p < picked.length && !chosen; p++) {
-                var pf = fontages.index(String(picked[p]));
-                if (pf && pf.postScriptName) chosen = String(pf.postScriptName);
-            }
-        }
-        // 4) 中文字体 → 任意字体
-        if (!chosen) {
-            var list = fontages.list;
-            var firstAny = "";
-            for (var i = 0; i < list.length && !chosen; i++) {
-                var it = list[i];
-                if (!it) continue;
-                if (it.fonts && it.fonts.length) {
-                    for (var j = 0; j < it.fonts.length; j++) {
-                        var gf = it.fonts[j];
-                        if (!gf || !gf.postScriptName) continue;
-                        if (!firstAny) firstAny = gf.postScriptName;
-                        if (ocrFontIsChinese(gf)) { chosen = String(gf.postScriptName); break; }
+        cs.evalScript("ps_getAvailableFontPs()", function (r) {
+            var s = String(r === undefined || r === null ? "" : r);
+            if (s && s.indexOf("EvalScript") !== 0) {
+                var arr = s.split("|");
+                if (arr.length) {
+                    var map = {};
+                    for (var i = 0; i < arr.length; i++) {
+                        var k = String(arr[i] || "").toLowerCase();
+                        if (k) map[k] = true;
                     }
-                } else if (it.postScriptName) {
-                    if (!firstAny) firstAny = it.postScriptName;
-                    if (ocrFontIsChinese(it)) chosen = String(it.postScriptName);
+                    g_psFontPsMap = map;
+                    g_psFontPsReady = true;
+                    g_psFontPsAt = Date.now();
                 }
             }
-            if (!chosen) chosen = firstAny || "";
+            done(g_psFontPsReady);
+        });
+    } catch (e) { done(false); }
+}
+
+function ocrFontInPs(f) {
+    if (!f || !f.postScriptName) return false;
+    // 还没拿到 PS 字体表时不做过滤，避免误把全部字体当不可用（JSX 侧仍会校验并回读）
+    if (!g_psFontPsReady) return true;
+    return !!g_psFontPsMap[String(f.postScriptName).toLowerCase()];
+}
+
+// 由于缺字换了字体，记录换字体信息供生成后提示：null 表示无需提示
+var g_ocrFontPickInfo = null;
+
+function ocrFontLabelOf(f) {
+    if (!f) return "";
+    return String(f.displayName || f.name || f.family || f.postScriptName || "");
+}
+
+function ocrFontGroupKeyOf(ps) {
+    try {
+        var key = String(ps || "").toLowerCase();
+        var list = (typeof fontages !== "undefined" && fontages && fontages.list) ? fontages.list : [];
+        for (var i = 0; i < list.length; i++) {
+            var it = list[i];
+            if (!it || !it.fonts || !it.fonts.length) continue;
+            for (var j = 0; j < it.fonts.length; j++) {
+                if (String(it.fonts[j].postScriptName || "").toLowerCase() === key) return String(it.groupName || ("#g" + i));
+            }
         }
+    } catch (e) { }
+    return "";
+}
+
+function ocrFontLangOverlap(a, b) {
+    if (!a || !b) return false;
+    var la = a.tags_lang || [], lb = b.tags_lang || [];
+    for (var i = 0; i < la.length; i++) {
+        for (var j = 0; j < lb.length; j++) {
+            if (String(la[i]) && String(la[i]) === String(lb[j])) return true;
+        }
+    }
+    return false;
+}
+
+function ocrFontCovers(f, chars) {
+    var FF = (typeof FontFolder !== "undefined" && FontFolder) ? FontFolder : null;
+    if (!f || !f._cmapRanges || !f._cmapRanges.length || !FF || typeof FF.cmapCoverage !== "function") {
+        return { total: chars.length, covered: chars.length, missing: [] };
+    }
+    try { return FF.cmapCoverage(f._cmapRanges, chars); } catch (e) { }
+    return { total: chars.length, covered: chars.length, missing: [] };
+}
+
+// 列出生成文字时的候选字体（按优先级去重）：指定 → 上次 → 选中 → 中文字体 → 任意
+function ocrCollectGenerateFonts() {
+    var out = [], seenPs = {};
+    if (typeof fontages === "undefined" || !fontages || !fontages.list) return out;
+    function addFont(f) {
+        if (!f || !f.postScriptName) return;
+        var key = String(f.postScriptName).toLowerCase();
+        if (!key || seenPs[key]) return;
+        seenPs[key] = true;
+        out.push(f);
+    }
+    function findByPs(ps) {
+        if (!ps) return null;
+        try {
+            if (typeof fontages.findByPSName === "function") {
+                var f = fontages.findByPSName(ps);
+                if (f && f.postScriptName) return f;
+            }
+        } catch (e0) { }
+        return null;
+    }
+    // 1) 设置页明确选定的字体
+    addFont(findByPs(String((g_settings && g_settings.ocrGenerateFont) || "")));
+    // 2) 自动：优先上次使用的字体
+    addFont(findByPs(String((g_settings && g_settings.ocrGenerateFontLast) || "")));
+    // 3) 当前选中的字体
+    var picked = Object.keys(g_pickfont || {});
+    for (var p = 0; p < picked.length; p++) {
+        try { addFont(fontages.index(String(picked[p]))); } catch (e1) { }
+    }
+    // 4) 中文字体 → 任意字体（按字体库顺序）
+    var list = fontages.list;
+    for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        if (!it) continue;
+        if (it.fonts && it.fonts.length) {
+            for (var j = 0; j < it.fonts.length; j++) {
+                if (ocrFontIsChinese(it.fonts[j])) addFont(it.fonts[j]);
+            }
+        } else if (it.postScriptName && ocrFontIsChinese(it)) addFont(it);
+    }
+    for (var i2 = 0; i2 < list.length; i2++) {
+        var it2 = list[i2];
+        if (!it2) continue;
+        if (it2.fonts && it2.fonts.length) {
+            for (var j2 = 0; j2 < it2.fonts.length; j2++) addFont(it2.fonts[j2]);
+        } else if (it2.postScriptName) addFont(it2);
+    }
+    return out;
+}
+
+// 生成文字图层使用的字体：按「指定 → 上次 → 选中 → 中文字体 → 任意」的优先级，
+// 优先选字形能 100% 覆盖待生成文字的字体（按字体 cmap 检查），避免 PS 静默回退到其它字体；
+// 首选缺字时换用覆盖率最高的字体（同字体组 / 同语言标签优先），并在生成后提示。
+function ocrPickGenerateFont(text) {
+    g_ocrFontPickInfo = null;
+    try {
+        var target = String(text === undefined || text === null ? "" : text);
+        var compact = target.replace(/[\s\r\n]+/g, "");
+        var cands = ocrCollectGenerateFonts();
+        if (!cands.length) return "";
+        var chosen = cands[0];
+        if (compact) {
+            var covs = [];
+            var maxRatio = -1;
+            for (var i = 0; i < cands.length; i++) {
+                var cv = ocrFontCovers(cands[i], compact);
+                var total = cv.total || 0;
+                var ratio = total > 0 ? (cv.covered / total) : 1;
+                covs.push({ f: cands[i], cov: cv, ratio: ratio, avail: ocrFontInPs(cands[i]) });
+                if (ratio > maxRatio) maxRatio = ratio;
+            }
+            var first = covs[0];
+            var firstLabel = ocrFontLabelOf(first.f);
+            var exactAvail = null, exactAny = null;
+            for (var ie = 0; ie < covs.length; ie++) {
+                var ce = covs[ie];
+                if (ce.cov.total > 0 && (!ce.cov.missing || !ce.cov.missing.length)) {
+                    if (!exactAny) exactAny = ce;
+                    if (ce.avail && !exactAvail) { exactAvail = ce; break; }
+                }
+            }
+            if (exactAvail) {
+                chosen = exactAvail.f;
+                if (first.f !== chosen) {
+                    if (!first.avail) {
+                        g_ocrFontPickInfo = {
+                            requested: firstLabel,
+                            chosen: ocrFontLabelOf(chosen),
+                            missing: [],
+                            chosenMissing: [],
+                            fullCover: true,
+                            unavailable: true
+                        };
+                    } else if (first.cov.missing && first.cov.missing.length) {
+                        g_ocrFontPickInfo = {
+                            requested: firstLabel,
+                            chosen: ocrFontLabelOf(chosen),
+                            missing: first.cov.missing.slice(0),
+                            chosenMissing: [],
+                            fullCover: true
+                        };
+                    }
+                }
+            } else {
+                // 没有任何「100% 覆盖且 PS 可用」的字体：优先在 PS 可用字体里选覆盖率最高的
+                // （同字体组 / 同语言标签优先，其次保持原候选优先级）；若一个可用字体都没有则按原优先级选覆盖最高者
+                var pool = [];
+                for (var ia = 0; ia < covs.length; ia++) if (covs[ia].avail) pool.push(covs[ia]);
+                if (!pool.length) pool = covs;
+                var poolMax = -1;
+                for (var im = 0; im < pool.length; im++) {
+                    if (pool[im].ratio > poolMax) poolMax = pool[im].ratio;
+                }
+                var firstGroup = ocrFontGroupKeyOf(first.f.postScriptName);
+                var best = pool[0];
+                var bestScore = -1e18;
+                for (var k = 0; k < pool.length; k++) {
+                    var ck = pool[k];
+                    if (ck.ratio < poolMax - 1e-9) continue;
+                    var aff = 0;
+                    if (firstGroup && ocrFontGroupKeyOf(ck.f.postScriptName) === firstGroup) aff += 2;
+                    if (ocrFontLangOverlap(first.f, ck.f)) aff += 1;
+                    var sc = aff * 10 - k * 0.001;
+                    if (sc > bestScore) { bestScore = sc; best = ck; }
+                }
+                chosen = best.f;
+                var noExact = !exactAny;
+                if (!first.avail) {
+                    g_ocrFontPickInfo = {
+                        requested: firstLabel,
+                        chosen: ocrFontLabelOf(chosen),
+                        missing: (first.cov.missing || []).slice(0),
+                        chosenMissing: (best.cov.missing || []).slice(0),
+                        fullCover: false,
+                        unavailable: true
+                    };
+                } else if (noExact) {
+                    g_ocrFontPickInfo = {
+                        requested: firstLabel,
+                        chosen: ocrFontLabelOf(chosen),
+                        missing: (first.cov.missing || []).slice(0),
+                        chosenMissing: (best.cov.missing || []).slice(0),
+                        fullCover: false
+                    };
+                }
+            }
+        }
+        var chosenPs = String(chosen.postScriptName || "");
         // 记下本次实际用到的字体，下次「自动」优先用它
-        if (chosen && g_settings && g_settings.ocrGenerateFontLast !== chosen) {
-            g_settings.ocrGenerateFontLast = chosen;
+        if (chosenPs && g_settings && g_settings.ocrGenerateFontLast !== chosenPs) {
+            g_settings.ocrGenerateFontLast = chosenPs;
             try { if (typeof saveSettings === "function") saveSettings(); } catch (eSave) { }
         }
-        return chosen || "";
+        return chosenPs;
     } catch (e) { return ""; }
+}
+
+function ocrJoinMissingChars(chars) {
+    var s = String((chars || []).join(""));
+    if (s.length > 8) s = s.substring(0, 8) + "…";
+    return s;
 }
 
 // 生成文字图层：onlyIdx 为数字时只生成该段（生成后在图层面板中选中），否则生成全部段落。
@@ -2079,7 +2313,7 @@ function ocrGenerateLayers(onlyIdx) {
             absBox: (ln.absBox && ln.absBox.length >= 4) ? ln.absBox.slice(0) : null,
             vertical: !!ln.vertical,
             fontPx: Number(ln.fontPx) || 0,
-            style: ln.style || null
+            fixedBox: !!ln.fromDetectBox
         });
     }
     if (!payloadLines.length) {
@@ -2088,44 +2322,100 @@ function ocrGenerateLayers(onlyIdx) {
     }
     var single = (typeof onlyIdx === "number" && onlyIdx >= 0);
     var totalOcrRows = (g_ocrData && g_ocrData.lines) ? g_ocrData.lines.length : 0;
-    var payload = {
-        bounds: g_ocrSelInfo.bounds,
-        width: g_ocrSelInfo.width || 0,
-        height: g_ocrSelInfo.height || 0,
-        resolution: g_ocrSelInfo.resolution || 72,
-        font: ocrPickGenerateFont(),
-        selectMode: "layer",
-        // 全部生成、或结果只有这一段（含右键重新生成该段）时允许 JSX 按选区统一排版；
-        // 多段结果中右键单独重新生成某一段时保持其原位置，避免占满整个选区
-        layoutAll: (!single || totalOcrRows <= 1),
-        lines: payloadLines
-    };
+    ocrDispatchGenerateLayers(payloadLines, single, totalOcrRows);
+}
+
+// 发送生成请求前先确保拿到最新的 Photoshop 可用字体表（OCR 选字据此排除未安装字重）
+function ocrDispatchGenerateLayers(payloadLines, single, totalOcrRows) {
+    // 待生成文字全部字符用于字体覆盖检查（cmap）：缺字时自动改用覆盖字体并提示
+    var genTextAll = "";
+    for (var gt = 0; gt < payloadLines.length; gt++) genTextAll += String(payloadLines[gt].text || "") + "\n";
     g_ocrGenerating = true;
     $("#ocr_generate_all").prop("disabled", true).addClass("busy");
     $(".ocr_line button").prop("disabled", true);
-    ftEvalJsxJson("ps_ocrGenerateTextLayers", payload, function (r) {
-        g_ocrGenerating = false;
-        $("#ocr_generate_all").prop("disabled", false).removeClass("busy");
-        $(".ocr_line button").prop("disabled", false);
-        var obj = null;
-        try { obj = JSON.parse(String(r === undefined || r === null ? "" : r)); } catch (eParse) { obj = null; }
-        if (!obj || !obj.ok) {
-            var m = "生成文字失败：" + ((obj && (obj.message || obj.reason)) || "请确认 Photoshop 中已打开文档");
-            showToast(m, "error");
-            return;
+
+    var startSend = function () {
+        var genFontPs = ocrPickGenerateFont(genTextAll);
+        var genPickInfo = g_ocrFontPickInfo;
+        var hasFixedBoxes = false;
+        for (var fx = 0; fx < payloadLines.length; fx++) {
+            if (payloadLines[fx].fixedBox) { hasFixedBoxes = true; break; }
         }
-        var layers = obj.layers || [];
-        for (var k = 0; k < layers.length; k++) {
-            var it = layers[k];
-            var idx = Number(it.key);
-            if (g_ocrData && g_ocrData.lines && g_ocrData.lines[idx]) {
-                g_ocrData.lines[idx].layerId = it.id;
+        var payload = {
+            bounds: g_ocrSelInfo.bounds,
+            width: g_ocrSelInfo.width || 0,
+            height: g_ocrSelInfo.height || 0,
+            resolution: g_ocrSelInfo.resolution || 72,
+            font: genFontPs,
+            selectMode: "layer",
+            // 全部生成、或结果只有这一段（含右键重新生成该段）时允许 JSX 按选区统一排版；
+            // 多段结果中右键单独重新生成某一段时保持其原位置，避免占满整个选区
+            layoutAll: (!single || totalOcrRows <= 1),
+            // 整页找字产生的段落各自带检测框，生成时按各自框定位，不再在并集里重新均匀排列
+            fixedBoxes: hasFixedBoxes,
+            lines: payloadLines
+        };
+        ftEvalJsxJson("ps_ocrGenerateTextLayers", payload, function (r) {
+            g_ocrGenerating = false;
+            $("#ocr_generate_all").prop("disabled", false).removeClass("busy");
+            $(".ocr_line button").prop("disabled", false);
+            var obj = null;
+            try { obj = JSON.parse(String(r === undefined || r === null ? "" : r)); } catch (eParse) { obj = null; }
+            if (!obj || !obj.ok) {
+                var m = "生成文字失败：" + ((obj && (obj.message || obj.reason)) || "请确认 Photoshop 中已打开文档");
+                showToast(m, "error");
+                return;
             }
-            var $row = $('.ocr_line[data-idx="' + idx + '"]');
-            $row.attr("data-layer", "1");
-            $row.find('.ocr_done_badge').addClass("on");
-        }
-    });
+            var layers = obj.layers || [];
+            for (var k = 0; k < layers.length; k++) {
+                var it = layers[k];
+                var idx = Number(it.key);
+                if (g_ocrData && g_ocrData.lines && g_ocrData.lines[idx]) {
+                    g_ocrData.lines[idx].layerId = it.id;
+                }
+                var $row = $('.ocr_line[data-idx="' + idx + '"]');
+                $row.attr("data-layer", "1");
+                $row.find('.ocr_done_badge').addClass("on");
+            }
+            ocrSessionScheduleSave();
+            // 字体提示（精简，只提示一次）：优先报告 JSX 回读到的真实回退；其次报告预检换字体
+            if (obj.fontError) {
+                showToast("字体「" + obj.fontError + "」未生效，Photoshop 已回退字体", "warn");
+            } else if (genPickInfo) {
+                if (genPickInfo.unavailable) {
+                    showToast("「" + genPickInfo.requested + "」不可用，已改用「" + genPickInfo.chosen + "」", "warn");
+                } else {
+                    var missTxt = ocrJoinMissingChars(genPickInfo.missing);
+                    if (genPickInfo.fullCover) {
+                        showToast("「" + genPickInfo.requested + "」缺少 " + missTxt + "，已改用「" + genPickInfo.chosen + "」", "warn");
+                    } else {
+                        var stillMiss = (genPickInfo.chosenMissing && genPickInfo.chosenMissing.length)
+                            ? "（仍缺 " + ocrJoinMissingChars(genPickInfo.chosenMissing) + "）" : "";
+                        showToast("「" + genPickInfo.requested + "」缺少 " + missTxt + "，已用覆盖最多的「" + genPickInfo.chosen + "」" + stillMiss, "warn");
+                    }
+                }
+            } else if (obj.fallbackFonts && obj.fallbackFonts.length) {
+                var fbNames = [];
+                for (var fbi = 0; fbi < obj.fallbackFonts.length && fbi < 2; fbi++) {
+                    fbNames.push(String(obj.fallbackFonts[fbi].font || ""));
+                }
+                showToast("部分字符缺字，PS 已回退为 " + fbNames.join("、"), "warn");
+            }
+        });
+    };
+
+    var stale = !g_psFontPsReady || (Date.now() - g_psFontPsAt > 15000);
+    if (stale && typeof cs !== "undefined" && cs && typeof cs.evalScript === "function") {
+        var fired = false;
+        var go = function () { if (fired) return; fired = true; startSend(); };
+        var tm = setTimeout(go, 2500);
+        ocrPsFontMapRefresh(function () {
+            clearTimeout(tm);
+            go();
+        });
+    } else {
+        startSend();
+    }
 }
 
 $(document).on("click", "#ocr_generate_all", function () {
@@ -2201,6 +2491,7 @@ $(document).on("click", ".ocr_dir_btn", function () {
 // 清除当前识别结果（选区位置也一起重置）
 function ocrClearAllResults() {
     renderOcrIdle();
+    ocrSessionScheduleSave();
     try { refWindowSize(); } catch (eR) { }
 }
 
@@ -2262,6 +2553,14 @@ $(document).on("click", function (e) {
     if ($(e.target).closest("#ocr_clear").length) return;
     ocrResetClearConfirm();
 });
+
+// OCR 设置：推理设备
+$(document).on("click", ".page8 .ocrset_dev_seg .rp_seg_btn", function () {
+    if ($(this).prop("disabled")) return;
+    ocrDeviceSet(String($(this).attr("data-device") || "auto"));
+});
+
+ocrDeviceRender();
 
 // 快捷键：Ctrl+Enter 开始识别
 $(document).on("keydown", function (e) {

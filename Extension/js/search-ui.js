@@ -40,7 +40,7 @@ function ftLoadPinyinModule() {
             if (m && typeof m === "function") { pinyin = m; return pinyin; }
         } catch (eTry) { }
     }
-    try { console.log("[漫嵌] 拼音模块不可用，拼音搜索将被禁用"); } catch (eLog) { }
+    try { ftDebug("[漫嵌] 拼音模块不可用，拼音搜索将被禁用"); } catch (eLog) { }
     return null;
 }
 ftLoadPinyinModule();

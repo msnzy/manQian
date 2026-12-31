@@ -62,80 +62,10 @@ function _ftStringify(v) {
     return "null";
 }
 
-function getFontsJson() {
-    // 字体列表完全以宿主的字体接口为准，结果手工拼成 JSON：
-    // ExtendScript 的 JSON.stringify 遇到宿主对象偶尔会抛错 / 输出非法 JSON，
-    // 那会让面板那边 JSON.parse 失败，表现为「扫描字体报错」。
-    var seen = {};
-    var records = [];
-    var textCount = 0;
-    var fontCount = 0;
-
-    function pushFont(ps, nm, fam, sty) {
-        var p = _ftStr(ps), n = _ftStr(nm), f = _ftStr(fam), s = _ftStr(sty);
-        if (!p && !n && !f) return;
-        var key = (p || (f + "\u0001" + s + "\u0001" + n)).toLowerCase();
-        if (!key || seen[key] !== undefined) return;
-        seen[key] = true;
-        records.push('{"name":"' + _ftEsc(n || f || p) +
-            '","style":"' + _ftEsc(s) +
-            '","postScriptName":"' + _ftEsc(p) +
-            '","family":"' + _ftEsc(f || n || p) + '"}');
-    }
-
-    if (app.name == "Adobe InDesign") {
-        var indFonts = app.fonts;
-        fontCount = indFonts.length;
-        for (var i = 0; i < indFonts.length; i++) {
-            var fi = indFonts[i];
-            try { pushFont(fi.postscriptName, fi.fullNameNative, fi.fontFamily, fi.fontStyleNameNative); } catch (eI) { }
-        }
-    }
-    else if (app.name == "Adobe Illustrator") {
-        var aiFonts = app.textFonts;
-        textCount = aiFonts.length;
-        for (var j = 0; j < aiFonts.length; j++) {
-            var fa = aiFonts[j];
-            // pushFont(ps, name, family, style)：以前把 name 也传成 family，
-            // 完整字体名丢失，面板里只会显示字族名
-            try { pushFont(fa.name, fa.name, fa.family, fa.style); } catch (eA) { }
-        }
-    }
-    else {//PhotoShop
-        try { app.refreshFonts(); } catch (eRefresh) { }
-
-        // 1) app.textFonts：和 Photoshop「字体」菜单一致（个别版本没有这个属性）
-        var textFonts = null;
-        try { textFonts = app.textFonts; } catch (e1) { textFonts = null; }
-        if (textFonts) {
-            try { textCount = textFonts.length; } catch (e1b) { textCount = 0; }
-            for (var k = 0; k < textCount; k++) {
-                var t = textFonts[k];
-                try { pushFont(t.postScriptName, t.name, t.family, t.style); } catch (e2) { }
-            }
-        }
-
-        // 2) textFonts 拿不到（或为空）时，退回 app.fonts
-        if (!records.length) {
-            var list = null;
-            try { list = app.fonts; } catch (e3) { list = null; }
-            if (list) {
-                try { fontCount = list.length; } catch (e3b) { fontCount = 0; }
-                for (var m = 0; m < fontCount; m++) {
-                    var f = list[m];
-                    try { pushFont(f.postScriptName, f.name, f.family, f.style); } catch (e4) { }
-                }
-            }
-        }
-    }
-
-    return '{"list":[' + records.join(",") + '],"length":' + records.length +
-        ',"textFontCount":' + textCount + ',"fontCount":' + fontCount + '}';
-}
-
 // 自动安装 Fonts 文件夹里的新字体后，让 Photoshop 重新读取系统字体列表
 function ps_refreshFonts() {
     try {
+        _ftInvalidatePsFontCache();
         if (app && typeof app.refreshFonts == "function") app.refreshFonts();
         return "1";
     } catch (e) {
@@ -143,6 +73,19 @@ function ps_refreshFonts() {
     }
 }
 
+// 当前 Photoshop 可用字体的 PostScript 名（竖线分隔，轻量，给 OCR 选字等做可用性过滤）
+function ps_getAvailableFontPs() {
+    try {
+        _ftPsFontSet(true);
+        var out = [];
+        for (var k in _ftPsFontCache) {
+            if (Object.prototype.hasOwnProperty.call(_ftPsFontCache, k)) out.push(k);
+        }
+        return out.join("|");
+    } catch (e) {
+        return "";
+    }
+}
 
 
 
@@ -360,6 +303,145 @@ function getCurrentTextFontInfo() {
     return _ftStringify(result);
 }
 
+// ---------- 保留横排/竖排与逐字样式的字体替换 ----------
+// 直接设置 textItem.font 可能重置字符级排版属性（直排内横排、标准垂直罗马对齐等）；
+// 用 Action Manager 完整复制 textKey，只替换各 textStyleRange 的 fontPostScriptName，
+// 其余样式（方向、逐字格式、颜色、混合字体分段）原样保留。
+function _ftCopyAmDesc(src) {
+    var dst = new ActionDescriptor();
+    for (var i = 0; i < src.count; i++) {
+        var k = src.getKey(i), tp = src.getType(k);
+        try {
+            if (tp == DescValueType.BOOLEANTYPE) dst.putBoolean(k, src.getBoolean(k));
+            else if (tp == DescValueType.INTEGERTYPE) dst.putInteger(k, src.getInteger(k));
+            else if (tp == DescValueType.DOUBLETYPE) dst.putDouble(k, src.getDouble(k));
+            else if (tp == DescValueType.STRINGTYPE) dst.putString(k, src.getString(k));
+            else if (tp == DescValueType.UNITDOUBLE) dst.putUnitDouble(k, src.getUnitDoubleType(k), src.getUnitDoubleValue(k));
+            else if (tp == DescValueType.ENUMERATEDTYPE) dst.putEnumerated(k, src.getEnumerationType(k), src.getEnumerationValue(k));
+            else if (tp == DescValueType.OBJECTTYPE) dst.putObject(k, src.getObjectType(k), _ftCopyAmDesc(src.getObjectValue(k)));
+            else if (tp == DescValueType.LISTTYPE) dst.putList(k, _ftCopyAmList(src.getList(k)));
+            else if (tp == DescValueType.REFERENCETYPE) dst.putReference(k, src.getReference(k));
+            else if (tp == DescValueType.CLASSTYPE) dst.putClass(k, src.getClass(k));
+            else if (tp == DescValueType.ALIASTYPE) dst.putPath(k, src.getPath(k));
+            else if (tp == DescValueType.RAWTYPE) dst.putData(k, src.getData(k));
+        } catch (e) { }
+    }
+    return dst;
+}
+
+function _ftCopyAmList(src) {
+    var dst = new ActionList();
+    for (var i = 0; i < src.count; i++) {
+        var tp = src.getType(i);
+        try {
+            if (tp == DescValueType.OBJECTTYPE) dst.putObject(src.getObjectType(i), _ftCopyAmDesc(src.getObjectValue(i)));
+            else if (tp == DescValueType.INTEGERTYPE) dst.putInteger(src.getInteger(i));
+            else if (tp == DescValueType.DOUBLETYPE) dst.putDouble(src.getDouble(i));
+            else if (tp == DescValueType.STRINGTYPE) dst.putString(src.getString(i));
+            else if (tp == DescValueType.BOOLEANTYPE) dst.putBoolean(src.getBoolean(i));
+            else if (tp == DescValueType.UNITDOUBLE) dst.putUnitDouble(src.getUnitDoubleType(i), src.getUnitDoubleValue(i));
+            else if (tp == DescValueType.ENUMERATEDTYPE) dst.putEnumerated(src.getEnumerationType(i), src.getEnumerationValue(i));
+            else if (tp == DescValueType.REFERENCETYPE) dst.putReference(src.getReference(i));
+        } catch (e) { }
+    }
+    return dst;
+}
+
+// Photoshop 当前可用字体 PostScript 名集合缓存（避免每个文字图层重复遍历 500+ 字体表）
+var _ftPsFontCache = null;
+var _ftPsFontCacheAt = 0;
+function _ftInvalidatePsFontCache() {
+    _ftPsFontCache = null;
+    _ftPsFontCacheAt = 0;
+}
+function _ftPsFontSet(force) {
+    var now = (new Date()).getTime();
+    if (!force && _ftPsFontCache && (now - _ftPsFontCacheAt) < 8000) return _ftPsFontCache;
+    var set = {};
+    var lists = [];
+    try { lists.push(app.textFonts); } catch (e1) { }
+    try { lists.push(app.fonts); } catch (e2) { }
+    for (var li = 0; li < lists.length; li++) {
+        var arr = lists[li];
+        try {
+            for (var i = 0; i < arr.length; i++) {
+                try {
+                    var pn = String(arr[i].postScriptName || arr[i].postscriptName || "");
+                    if (pn) set[pn.toLowerCase()] = 1;
+                } catch (e3) { }
+            }
+        } catch (e4) { }
+    }
+    _ftPsFontCache = set;
+    _ftPsFontCacheAt = now;
+    return set;
+}
+
+function _ftFontAvailableInPs(fontpsname, refreshIfMissing) {
+    var want = String(fontpsname || "").toLowerCase();
+    if (!want) return false;
+    var set = _ftPsFontSet(false);
+    if (set[want]) return true;
+    if (refreshIfMissing) {
+        set = _ftPsFontSet(true);
+        return !!set[want];
+    }
+    return false;
+}
+
+// 读取图层真实使用的字体列表（AM textStyleRange；DOM textItem.font getter 在 PS 24.6 不可靠）
+function _ftTextLayerHasFont(layer, fontpsname) {
+    var want = String(fontpsname || "").toLowerCase();
+    if (!want || !layer) return false;
+    try {
+        var info = _ftTextLayerInfo(layer);
+        var fs = (info && info.fonts) ? info.fonts : [];
+        for (var i = 0; i < fs.length; i++) {
+            if (String(fs[i] || "").toLowerCase() === want) return true;
+        }
+    } catch (e) { }
+    return false;
+}
+
+function _ftSetTextLayerFontAm(layer, fontpsname) {
+    var ref = new ActionReference();
+    ref.putIdentifier(charIDToTypeID("Lyr "), layer.id);
+    var tk = _ftCopyAmDesc(executeActionGet(ref).getObjectValue(stringIDToTypeID("textKey")));
+    var ranges = tk.getList(stringIDToTypeID("textStyleRange"));
+    var nl = new ActionList();
+    for (var i = 0; i < ranges.count; i++) {
+        var r = _ftCopyAmDesc(ranges.getObjectValue(i));
+        var st = _ftCopyAmDesc(r.getObjectValue(stringIDToTypeID("textStyle")));
+        st.putString(stringIDToTypeID("fontPostScriptName"), fontpsname);
+        r.putObject(stringIDToTypeID("textStyle"), stringIDToTypeID("textStyle"), st);
+        nl.putObject(stringIDToTypeID("textStyleRange"), r);
+    }
+    tk.putList(stringIDToTypeID("textStyleRange"), nl);
+    var d = new ActionDescriptor();
+    d.putReference(charIDToTypeID("null"), ref);
+    d.putObject(charIDToTypeID("T   "), charIDToTypeID("TxLr"), tk);
+    executeAction(charIDToTypeID("setd"), d, DialogModes.NO);
+}
+
+function _ftApplyFontToTextLayer(layer, fontpsname) {
+    if (!layer || !fontpsname) throw new Error("font-not-available");
+    if (!_ftFontAvailableInPs(fontpsname, true)) throw new Error("font-not-available");
+    var ok = false;
+    try {
+        _ftSetTextLayerFontAm(layer, fontpsname);
+        ok = _ftTextLayerHasFont(layer, fontpsname);
+    } catch (eAm) { ok = false; }
+    if (!ok) {
+        // 老版本兜底：DOM 赋值后再用 AM 回读校验（ti.font 对字体表外的字体静默失败，不抛异常）
+        try {
+            layer.textItem.font = fontpsname;
+            ok = _ftTextLayerHasFont(layer, fontpsname);
+        } catch (eDom) { ok = false; }
+    }
+    if (!ok) throw new Error("font-not-applied");
+    return true;
+}
+
 /**
  * 把字体应用到当前文字图层。
  * 返回 JSON 状态，供面板给出明确提示（成功返回 {"ok":true}）。
@@ -426,8 +508,8 @@ function ps_applyLayerFont(fontpsname, name, fontStyle) {
             var layer = layers[li];
             if (!layer || layer.kind != LayerKind.TEXT) continue;
             try {
-                // Photoshop 的 TextItem 没有 textRange，整层设置 font 即可（含混合格式的文字）
-                layer.textItem.font = fontpsname;
+                // 保留每层的横排/竖排与逐字样式（直排内横排等），含混合格式文字
+                _ftApplyFontToTextLayer(layer, fontpsname);
                 applied++;
             } catch (eL) {
                 lastErr = String(eL.message || eL);   // 单个图层失败不影响其它图层
@@ -442,7 +524,7 @@ function ps_applyLayerFont(fontpsname, name, fontStyle) {
                     var layer2 = layers[lj];
                     if (!layer2 || layer2.kind != LayerKind.TEXT) continue;
                     try {
-                        layer2.textItem.font = fontpsname;
+                        _ftApplyFontToTextLayer(layer2, fontpsname);
                         applied++;
                     } catch (eL2) {
                         lastErr = String(eL2.message || eL2);
@@ -460,15 +542,6 @@ function ps_applyLayerFont(fontpsname, name, fontStyle) {
     }
 }
 
-
-function findFontByPSName(postScriptName) {
-    for (var i = 0; i < app.fonts.length; i++) {
-        if (app.fonts[i].postscriptName == postScriptName) {
-            return app.fonts[i];
-        }
-    }
-    return null;
-}
 
 // ============ 字体检测：扫描当前文档所有文字图层 ============
 
@@ -713,34 +786,6 @@ function ps_selectLayersByIds(csvIds) {
     return String(result) + (errs.length ? "|" + errs.join(" ; ") : "");
 }
 
-// 切到「文字工具」并返回当前工具名，面板据此判断是否真的切过去了
-function ps_enterTypeTool() {
-    var switched = false;
-
-    // 方案 1：Action Manager 选工具
-    try {
-        var desc = new ActionDescriptor();
-        var ref = new ActionReference();
-        ref.putClass(stringIDToTypeID("typeCreateOrEditTool"));
-        desc.putReference(charIDToTypeID("null"), ref);
-        executeAction(charIDToTypeID("slct"), desc, DialogModes.NO);
-        switched = true;
-    } catch (e) { switched = false; }
-
-    var now = "";
-    try { now = String(app.currentTool || ""); } catch (e2) { now = ""; }
-
-    // 方案 2：还没切过去就直接赋值工具名
-    if (!switched || now.toLowerCase().indexOf("type") === -1) {
-        try {
-            app.currentTool = "typeCreateOrEditTool";
-            switched = true;
-            now = String(app.currentTool || "");
-        } catch (e3) { }
-    }
-    return (switched ? "1" : "0") + "|" + now;
-}
-
 function ps_selectLayerById(layerId) {
     try {
         var ref = new ActionReference();
@@ -809,11 +854,11 @@ function ps_setLayerVisibility(csv) {
     } catch (e) { return "0"; }
 }
 
-// 退出独显：还原可见性 + 清掉文字图层选中，一次调用完成
+// 退出独显：只还原图层可见性；Photoshop 里选中的图层由前端随后恢复
+// （fcRestorePrevSelection：有原选中就恢复原选中，没有才清掉文字图层选中）
 function ps_exitIsolation(csv) {
     try {
         ps_setLayerVisibility(csv);
-        ps_clearTextLayerSelection();
         return "1";
     } catch (e) { return "0"; }
 }
@@ -908,16 +953,36 @@ function ps_clearTextLayerSelection() {
             try { doc.activeLayer = target; return "1"; } catch (eS2) { }
         }
 
-        // 全是文字图层：尝试取消选择所有图层
+        // 文档里只有文字图层和图层组时：退而选中任意图层组（组不是文字图层，取消后不再停在文字图层上）
+        _ftWalkAllLayers(doc.layers, function (ly) {
+            if (target) return;
+            var isGroup = false;
+            try { isGroup = (ly.typename === "LayerSet"); } catch (eT2) { isGroup = false; }
+            if (isGroup) target = ly;
+        });
+        if (target) {
+            try { doc.activeLayer = target; return "1"; } catch (eS3) { }
+        }
+
+        // 全是文字图层：尝试取消选择所有图层（ActionManager，两种写法都试）
         try {
             var desc = new ActionDescriptor();
             var ref = new ActionReference();
-            ref.putClass(stringIDToTypeID("layer"));
+            ref.putClass(charIDToTypeID("Lyr "));
             desc.putReference(charIDToTypeID("null"), ref);
-            desc.putBoolean(stringIDToTypeID("deselect"), true);
+            desc.putBoolean(charIDToTypeID("Dslc"), true);
             executeAction(charIDToTypeID("slct"), desc, DialogModes.NO);
             return "1";
-        } catch (eD) { return "0"; }
+        } catch (eD) { }
+        try {
+            var desc2 = new ActionDescriptor();
+            var ref2 = new ActionReference();
+            ref2.putEnumerated(charIDToTypeID("Lyr "), charIDToTypeID("Ordn"), charIDToTypeID("Trgt"));
+            desc2.putReference(charIDToTypeID("null"), ref2);
+            desc2.putBoolean(stringIDToTypeID("deselect"), true);
+            executeAction(charIDToTypeID("slct"), desc2, DialogModes.NO);
+            return "1";
+        } catch (eD2) { return "0"; }
 
     } catch (e) { return "0"; }
 }
@@ -941,14 +1006,6 @@ function ps_toggleLayerVisible(layerId) {
         if (!layer) return "";
         layer.visible = !layer.visible;
         return layer.visible ? "1" : "0";
-    } catch (e) { return ""; }
-}
-
-// 返回 Photoshop 当前活动（选中）图层的 id，供字体检测「定位图层」用
-function ps_getActiveLayerId() {
-    try {
-        if (app.documents.length === 0) return "";
-        return String(app.activeDocument.activeLayer.id);
     } catch (e) { return ""; }
 }
 
@@ -1057,11 +1114,14 @@ function ps_applyFontToLayer(layerId, fontpsname) {
         if (layer.kind != LayerKind.TEXT) return _ftJson({ ok: false, reason: "not-text" });
 
         try {
-            layer.textItem.font = fontpsname;
+            _ftApplyFontToTextLayer(layer, fontpsname);
         } catch (eF1) {
             try {
-                if (app && typeof app.refreshFonts == "function") app.refreshFonts();
-                layer.textItem.font = fontpsname;
+                if (app && typeof app.refreshFonts == "function") {
+                    _ftInvalidatePsFontCache();
+                    app.refreshFonts();
+                }
+                _ftApplyFontToTextLayer(layer, fontpsname);
             } catch (eF2) {
                 throw eF1;
             }
@@ -1071,6 +1131,111 @@ function ps_applyFontToLayer(layerId, fontpsname) {
     catch (e) {
         return _ftJson({ ok: false, reason: "error", message: e });
     }
+}
+
+// 只替换文字图层里命中的字体区间（保留同一图层其它字体 / 混合样式）；返回是否改动
+function _ftReplaceLayerFontRangesAm(layer, fontMap) {
+    var ref = new ActionReference();
+    ref.putIdentifier(charIDToTypeID("Lyr "), layer.id);
+    var tk = _ftCopyAmDesc(executeActionGet(ref).getObjectValue(stringIDToTypeID("textKey")));
+    var ranges = tk.getList(stringIDToTypeID("textStyleRange"));
+    var nl = new ActionList();
+    var changed = false;
+    for (var i = 0; i < ranges.count; i++) {
+        var r = _ftCopyAmDesc(ranges.getObjectValue(i));
+        var st = _ftCopyAmDesc(r.getObjectValue(stringIDToTypeID("textStyle")));
+        var fps = "";
+        try { fps = String(st.getString(stringIDToTypeID("fontPostScriptName")) || ""); } catch (e0) { fps = ""; }
+        var to = fps ? fontMap[fps.toLowerCase()] : "";
+        if (to) {
+            st.putString(stringIDToTypeID("fontPostScriptName"), to);
+            r.putObject(stringIDToTypeID("textStyle"), stringIDToTypeID("textStyle"), st);
+            changed = true;
+        }
+        nl.putObject(stringIDToTypeID("textStyleRange"), r);
+    }
+    if (!changed) return false;
+    tk.putList(stringIDToTypeID("textStyleRange"), nl);
+    var d = new ActionDescriptor();
+    d.putReference(charIDToTypeID("null"), ref);
+    d.putObject(charIDToTypeID("T   "), charIDToTypeID("TxLr"), tk);
+    executeAction(charIDToTypeID("setd"), d, DialogModes.NO);
+    return true;
+}
+
+// 缺失字体一键替换：mappingJson = [{"from":"MissingPS","to":"AvailablePS"}]。
+// 优先精确替换命中的文字样式区间；失败或回读仍有残留时对该图层整体应用替换字体。
+function ps_replaceMissingFonts(mappingJson) {
+    var res = { ok: false, reason: "", message: "", replaced: 0, matched: 0, failed: [] };
+    try {
+        if (app.documents.length === 0) { res.reason = "no-doc"; return _ftStringify(res); }
+        var list = [];
+        try { list = JSON.parse(String(mappingJson || "[]")); } catch (eP) { list = null; }
+        if (!list) {
+            try { list = eval("(" + String(mappingJson || "[]") + ")"); } catch (eP2) { list = []; }
+        }
+        if (!list || !list.length) { res.reason = "no-mapping"; return _ftStringify(res); }
+        var map = {}, mapKeys = [];
+        for (var i = 0; i < list.length; i++) {
+            var from = String((list[i] || {}).from || "");
+            var to = String((list[i] || {}).to || "");
+            if (!from || !to) continue;
+            if (!_ftFontAvailableInPs(to, true)) {
+                res.failed.push({ font: to, error: "font-not-available" });
+                continue;
+            }
+            var fk = from.toLowerCase();
+            if (!map[fk]) mapKeys.push(fk);
+            map[fk] = to;
+        }
+        if (!mapKeys.length) { res.reason = "no-available-font"; return _ftStringify(res); }
+        var doc = app.activeDocument;
+        var matched = 0, replaced = 0;
+        _ftWalkAllLayers(doc.layers, function (ly) {
+            var isText = false;
+            try { isText = (ly.kind === LayerKind.TEXT); } catch (eT) { isText = false; }
+            if (!isText) return;
+            var before = [];
+            try { before = _ftTextLayerInfo(ly).fonts || []; } catch (eI) { before = []; }
+            var hitKeys = [];
+            for (var b = 0; b < before.length; b++) {
+                var bk = String(before[b] || "").toLowerCase();
+                if (!map[bk]) continue;
+                var seenKey = false;
+                for (var hk = 0; hk < hitKeys.length; hk++) if (hitKeys[hk] === bk) { seenKey = true; break; }
+                if (!seenKey) hitKeys.push(bk);
+            }
+            if (!hitKeys.length) return;
+            matched++;
+            var ok = false;
+            try { ok = _ftReplaceLayerFontRangesAm(ly, map); } catch (eAm) { ok = false; }
+            // 回读确认命中的旧字体已不存在
+            var after = [];
+            try { after = _ftTextLayerInfo(ly).fonts || []; } catch (eI2) { after = []; }
+            var stillOld = false;
+            for (var a = 0; a < after.length; a++) {
+                if (map[String(after[a] || "").toLowerCase()]) { stillOld = true; break; }
+            }
+            if (!ok || stillOld) {
+                var target = map[hitKeys[0]];
+                try {
+                    _ftApplyFontToTextLayer(ly, target);
+                    ok = true;
+                } catch (eWhole) { ok = false; }
+            }
+            if (ok) replaced++;
+            else res.failed.push({ id: Number(ly.id), name: String(ly.name || ""), error: "apply-failed" });
+        });
+        res.ok = true;
+        res.matched = matched;
+        res.replaced = replaced;
+        res.reason = matched ? "" : "not-found";
+    } catch (e) {
+        res.ok = false;
+        res.reason = "error";
+        res.message = String(e);
+    }
+    return _ftStringify(res);
 }
 
 // ============ 选区 OCR：释放背景图层 / 无损复制选区 / 在选区内生成文字图层 ============
@@ -1177,7 +1342,8 @@ function ps_ocrCheckSelection() {
     return _ftStringify(res);
 }
 
-// 返回：{ok, reason, message, width, height, resolution, bounds, releasedBackground}
+// 返回：{ok, reason, message, width, height, resolution, bounds, releasedBackground,
+//        copyBounds, copyWidth, copyHeight, pad:[L,T,R,B], origin:[L,T], origSize:[W,H]}
 // reason: no-doc / no-selection / too-small / copy-failed / error
 function ps_copySelectionToClipboard() {
     var res = {
@@ -1235,25 +1401,63 @@ function ps_copySelectionToClipboard() {
         res.width = x2 - x1;
         res.height = y2 - y1;
 
-        // 4) 合并拷贝（可见图层的合成结果）到剪贴板；剪贴板偶尔被占用时自动重试
-        var copied = false;
-        var lastErr = "";
-        for (var attempt = 0; attempt < 4 && !copied; attempt++) {
+        // 4) 外扩真实像素：选区贴得太紧时，检测器缺少上下文会漏行/切短；
+        //    四周各补一小圈文档里的真实像素（约短边 10%，8~32px），复制后恢复原选区。
+        var origW = x2 - x1, origH = y2 - y1;
+        var padBase = Math.round(Math.min(origW, origH) * 0.10);
+        if (padBase < 8) padBase = 8;
+        if (padBase > 32) padBase = 32;
+        var padL = Math.min(padBase, Math.max(0, x1));
+        var padT = Math.min(padBase, Math.max(0, y1));
+        var padR = Math.min(padBase, docW > 0 ? Math.max(0, docW - x2) : padBase);
+        var padB = Math.min(padBase, docH > 0 ? Math.max(0, docH - y2) : padBase);
+        var hasPad = (padL > 0 || padT > 0 || padR > 0 || padB > 0);
+        res.origSize = [origW, origH];
+        res.pad = [padL, padT, padR, padB];
+        res.origin = [padL, padT];
+        res.copyBounds = [x1 - padL, y1 - padT, x2 + padR, y2 + padB];
+        res.copyWidth = res.copyBounds[2] - res.copyBounds[0];
+        res.copyHeight = res.copyBounds[3] - res.copyBounds[1];
+        if (hasPad) {
             try {
-                doc.selection.copy(true);
-                copied = true;
-            } catch (eCopy) {
-                lastErr = _ftOcrErrMsg(eCopy);
-                try { $.sleep(120); } catch (eSleep) { }
+                doc.selection.select([[x1 - padL, y1 - padT], [x2 + padR, y1 - padT], [x2 + padR, y2 + padB], [x1 - padL, y2 + padB]], SelectionType.REPLACE, 0, false);
+            } catch (eSelExp) {
+                hasPad = false;
+                res.pad = [0, 0, 0, 0];
+                res.origin = [0, 0];
+                res.copyBounds = [x1, y1, x2, y2];
+                res.copyWidth = origW;
+                res.copyHeight = origH;
             }
         }
-        // 个别情况下合并拷贝不可用：退回当前图层的普通拷贝
-        if (!copied) {
-            try {
-                doc.selection.copy();
-                copied = true;
-            } catch (eCopy2) {
-                lastErr = _ftOcrErrMsg(eCopy2);
+
+        // 5) 合并拷贝（可见图层的合成结果）到剪贴板；剪贴板偶尔被占用时自动重试
+        // 复制前临时隐藏 OCR 选区框图层，避免把框线一起拷进剪贴板
+        var copied = false;
+        var lastErr = "";
+        try {
+            for (var attempt = 0; attempt < 4 && !copied; attempt++) {
+                try {
+                    doc.selection.copy(true);
+                    copied = true;
+                } catch (eCopy) {
+                    lastErr = _ftOcrErrMsg(eCopy);
+                    try { $.sleep(120); } catch (eSleep) { }
+                }
+            }
+            // 个别情况下合并拷贝不可用：退回当前图层的普通拷贝
+            if (!copied) {
+                try {
+                    doc.selection.copy();
+                    copied = true;
+                } catch (eCopy2) {
+                    lastErr = _ftOcrErrMsg(eCopy2);
+                }
+            }
+        } finally {
+            // 复制完恢复用户原来的选区
+            if (hasPad) {
+                try { doc.selection.select([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], SelectionType.REPLACE, 0, false); } catch (eSelRestore) { }
             }
         }
         if (!copied) {
@@ -1271,7 +1475,6 @@ function ps_copySelectionToClipboard() {
     return _ftStringify(res);
 }
 
-// ---------- 生成文字图层用的小工具（ES3） ----------
 function _ftOcrFindLayerById(container, id) {
     if (!container || !container.layers) return null;
     var target = Number(id);
@@ -1375,12 +1578,23 @@ function _ftOcrWrapHorizontal(text, maxWidth, fpx) {
 function _ftOcrWrapVertical(text, maxHeight, fpx) {
     var maxChars = 1;
     if (maxHeight > 0 && fpx > 0) maxChars = Math.max(1, Math.floor(maxHeight / (fpx * 1.02)));
-    var closing = "，。！？、；：,.!?;:」』）】》〉…—";
+    // 避头尾：标点必须跟在前一个字后面，不能单独跑到下一列开头
+    var closing = "，。！？、；：,.!?;:」』）】》〉…—～%";
+    var opening = "「『（【《〈“‘([{";
     var cols = [];
     var cur = "";
     for (var i = 0; i < text.length; i++) {
         var ch = text.charAt(i);
-        if (cur.length >= maxChars && closing.indexOf(ch) < 0) { cols.push(cur); cur = ""; }
+        if (cur.length >= maxChars && closing.indexOf(ch) < 0) {
+            var carry = "";
+            while (cur.length > 1 && opening.indexOf(cur.charAt(cur.length - 1)) >= 0) {
+                carry = cur.charAt(cur.length - 1) + carry;
+                cur = cur.substring(0, cur.length - 1);
+            }
+            cols.push(cur);
+            cur = carry + ch;
+            continue;
+        }
         cur += ch;
     }
     if (cur.length > 0 || !cols.length) cols.push(cur);
@@ -1774,78 +1988,60 @@ function _ftOcrLayoutSingleMultilineLayer(layer, ti, nLines, vert, selX, selY, s
 //   lines:[{key, layerId, text, box:[x1,y1,x2,y2], vertical, fontPx}] }
 // box 坐标相对于选区左上角；文字按框宽 / 框高折行并缩放，保证落在选区内的原位置。
 // 已带 layerId 且图层还存在时更新原图层，否则新建；最后把图层设为当前图层（右侧图层面板中选中）。
-// ---------- 原稿样式（文字颜色 / 外描边 / 斜体 / 旋转）：生成文字图层时还原 ----------
 
-// 用 ActionManager 给文字图层加「描边」图层样式（外部、纯色），sizePx = 描边宽度（像素）
-function _ftOcrSetTextStroke(layer, sizePx, rgb) {
+// 竖排 OCR 文字里「～ … |」等明显有方向的标点统一上下排列：
+// 半角 | 默认会被 PS 的标准垂直罗马对齐转成横躺，给这些字符段设 baselineDirection=upright（直立），
+// 不改变文字内容，只改对应字符段的排版方向，保证编辑性。
+// 成对的书名号 / 引号 / 括号（「」『』（）【】《》〈〉“”‘’）不在此列，保持默认竖排转换。
+var FT_OCR_VERT_UPRIGHT_PUNCT = "～~〜〰…‥|｜│︱‖";
+
+function _ftOcrIsVertUprightPunct(ch) {
+    return FT_OCR_VERT_UPRIGHT_PUNCT.indexOf(ch) >= 0;
+}
+
+function _ftOcrForceVerticalPunctuation(layer) {
+    if (!layer || layer.kind != LayerKind.TEXT) return;
     try {
-        if (!layer || !(sizePx > 0)) return false;
-        try { app.activeDocument.activeLayer = layer; } catch (eAct) { }
-        var desc = new ActionDescriptor();
+        if (layer.textItem.direction != Direction.VERTICAL) return;
         var ref = new ActionReference();
-        ref.putProperty(charIDToTypeID("Prpr"), charIDToTypeID("Lefx"));
-        ref.putEnumerated(charIDToTypeID("Lyr "), charIDToTypeID("Ordn"), charIDToTypeID("Trgt"));
-        desc.putReference(charIDToTypeID("null"), ref);
-        var fx = new ActionDescriptor();
-        fx.putUnitDouble(charIDToTypeID("Scl "), charIDToTypeID("#Prc"), 100);
-        var fr = new ActionDescriptor();
-        fr.putBoolean(charIDToTypeID("enab"), true);
-        fr.putBoolean(stringIDToTypeID("present"), true);
-        fr.putBoolean(stringIDToTypeID("showInDialog"), true);
-        fr.putEnumerated(charIDToTypeID("Styl"), charIDToTypeID("FStl"), charIDToTypeID("OutF"));
-        fr.putEnumerated(charIDToTypeID("PntT"), charIDToTypeID("FrFl"), charIDToTypeID("SClr"));
-        fr.putEnumerated(charIDToTypeID("Md  "), charIDToTypeID("BlnM"), charIDToTypeID("Nrml"));
-        fr.putUnitDouble(charIDToTypeID("Opct"), charIDToTypeID("#Prc"), 100);
-        fr.putUnitDouble(charIDToTypeID("Sz  "), charIDToTypeID("#Pxl"), Number(sizePx));
-        var col = new ActionDescriptor();
-        col.putDouble(charIDToTypeID("Rd  "), Number(rgb[0]) || 0);
-        col.putDouble(charIDToTypeID("Grn "), Number(rgb[1]) || 0);
-        col.putDouble(charIDToTypeID("Bl  "), Number(rgb[2]) || 0);
-        fr.putObject(charIDToTypeID("Clr "), charIDToTypeID("RGBC"), col);
-        fx.putObject(charIDToTypeID("FrFX"), charIDToTypeID("FrFX"), fr);
-        desc.putObject(charIDToTypeID("T   "), charIDToTypeID("Lefx"), fx);
-        executeAction(charIDToTypeID("setd"), desc, DialogModes.NO);
-        return true;
-    } catch (e) { return false; }
-}
-
-// 应用一行文字的原稿样式：填充色、斜体、加粗、外描边（宽度按生成字号 / 原稿字号等比换算）
-function _ftOcrApplyLineStyle(layer, ti, style, origFontPx) {
-    if (!style || !layer || !ti) return;
-    try {
-        if (style.fill && style.fill.length >= 3) {
-            var c = new SolidColor();
-            c.rgb.red = Math.max(0, Math.min(255, Math.round(Number(style.fill[0]) || 0)));
-            c.rgb.green = Math.max(0, Math.min(255, Math.round(Number(style.fill[1]) || 0)));
-            c.rgb.blue = Math.max(0, Math.min(255, Math.round(Number(style.fill[2]) || 0)));
-            ti.color = c;
+        ref.putIdentifier(charIDToTypeID("Lyr "), layer.id);
+        var tk = _ftCopyAmDesc(executeActionGet(ref).getObjectValue(stringIDToTypeID("textKey")));
+        var ranges = tk.getList(stringIDToTypeID("textStyleRange"));
+        var text = String(tk.getString(stringIDToTypeID("textKey")) || "");
+        var nl = new ActionList();
+        var changed = false;
+        for (var i = 0; i < ranges.count; i++) {
+            var r = _ftCopyAmDesc(ranges.getObjectValue(i));
+            var from = r.getInteger(stringIDToTypeID("from"));
+            var to = r.getInteger(stringIDToTypeID("to"));
+            if (to <= from) { nl.putObject(stringIDToTypeID("textStyleRange"), r); continue; }
+            var st = _ftCopyAmDesc(r.getObjectValue(stringIDToTypeID("textStyle")));
+            var segStart = from, want = _ftOcrIsVertUprightPunct(text.charAt(from));
+            for (var p = from + 1; p <= to; p++) {
+                var w = (p < to) ? _ftOcrIsVertUprightPunct(text.charAt(p)) : false;
+                if (w != want) {
+                    var sr = _ftCopyAmDesc(r);
+                    sr.putInteger(stringIDToTypeID("from"), segStart);
+                    sr.putInteger(stringIDToTypeID("to"), p);
+                    if (want) {
+                        var sst = _ftCopyAmDesc(st);
+                        sst.putEnumerated(stringIDToTypeID("baselineDirection"), stringIDToTypeID("baselineDirection"), stringIDToTypeID("upright"));
+                        sr.putObject(stringIDToTypeID("textStyle"), stringIDToTypeID("textStyle"), sst);
+                        changed = true;
+                    }
+                    nl.putObject(stringIDToTypeID("textStyleRange"), sr);
+                    segStart = p;
+                    want = w;
+                }
+            }
         }
-    } catch (eColor) { }
-    try { if (style.italic) ti.fauxItalic = true; } catch (eIt) { }
-    try { if (Number(style.bold) >= 0.6) ti.fauxBold = true; } catch (eBold) { }
-    try {
-        var st = style.stroke;
-        if (st && st.on && st.color && st.color.length >= 3 && Number(st.width) > 0) {
-            var curPx = 0;
-            try { curPx = Number(ti.size.as("px")) || 0; } catch (eSz) { curPx = 0; }
-            var ratio = (curPx > 0 && origFontPx > 0) ? (curPx / origFontPx) : 1;
-            if (!(ratio > 0.05) || ratio > 20) ratio = 1;
-            var wpx = Math.max(1, Math.round(Number(st.width) * ratio * 2) / 2);
-            _ftOcrSetTextStroke(layer, wpx, st.color);
-        }
-    } catch (eStroke) { }
-}
-
-// 整行旋转（原稿是斜着排的拟声词等）：角度小（<2.5°）不旋转，避免检测噪声抖歪
-function _ftOcrApplyLineRotation(layer, style) {
-    try {
-        var rot = style && style.rotation ? Number(style.rotation) : 0;
-        if (!isFinite(rot)) return;
-        if (Math.abs(rot) < 2.5) return;
-        if (rot > 45) rot = 45;
-        if (rot < -45) rot = -45;
-        layer.rotate(rot, AnchorPosition.MIDDLECENTER);
-    } catch (eRot) { }
+        if (!changed) return;
+        tk.putList(stringIDToTypeID("textStyleRange"), nl);
+        var d = new ActionDescriptor();
+        d.putReference(charIDToTypeID("null"), ref);
+        d.putObject(charIDToTypeID("T   "), charIDToTypeID("TxLr"), tk);
+        executeAction(charIDToTypeID("setd"), d, DialogModes.NO);
+    } catch (e) { }
 }
 
 function ps_ocrGenerateTextLayers(payloadJson) {
@@ -1972,6 +2168,8 @@ function ps_ocrGenerateTextLayers(payloadJson) {
         var selectMode = String(data.selectMode || "layer");
         // 只有「生成图层」全部生成时才做选区均匀排版；右键重新生成单个图层保持原位置
         var layoutAll = (data.layoutAll === undefined) ? true : !!data.layoutAll;
+        // 整页找字流程：每段都有自己的检测框（absBox），按各自框定位即可，不再把多段在并集里重新均匀排列
+        var fixedBoxes = !!data.fixedBoxes;
         var group = _ftOcrFindOrCreateGroup(doc);
         // 兼容旧版前端/右键重新生成：如果 OCR 分组里只有当前这一段文字（唯一文字图层），
         // 即使前端发送 layoutAll=false 也执行选区排版，避免第一次/单独重生成走回自动行距旧路径。
@@ -1991,6 +2189,7 @@ function ps_ocrGenerateTextLayers(payloadJson) {
         var created = 0;
         var updated = 0;
         var layoutItems = [];
+        var genLayers = [];
         var layoutSameSel = true;
         // 多个段落各自的 OCR 文字框并集：多层均匀排版时以这个范围作为目标框（避免按比文字大很多的框选区域放大）
         var unionX1 = 1e9, unionY1 = 1e9, unionX2 = -1e9, unionY2 = -1e9;
@@ -2099,25 +2298,31 @@ function ps_ocrGenerateTextLayers(payloadJson) {
             layer.name = layerName;
             _ftOcrSetLayerColor(layer, "orange");
             var ti = layer.textItem;
-            // Photoshop 文字的换行 / 换列分隔符是 \r
-            ti.contents = wrapped;
-
+            // 先设横排 / 竖排方向，再写入内容，保证标点符号按对应方向排版
             if (vert) {
                 try { ti.direction = Direction.VERTICAL; } catch (eDirV) { }
             } else {
                 try { ti.direction = Direction.HORIZONTAL; } catch (eDirH) { }
             }
+            // Photoshop 文字的换行 / 换列分隔符是 \r
+            ti.contents = wrapped;
 
             if (fontName) {
-                try { ti.font = fontName; }
-                catch (eFont1) {
+                var fontApplied = false;
+                try {
+                    _ftApplyFontToTextLayer(layer, fontName);
+                    fontApplied = _ftTextLayerHasFont(layer, fontName);
+                } catch (eFont1) { fontApplied = false; }
+                if (!fontApplied) {
+                    // 刚安装的字体可能还没进当前 Photoshop 会话的字体表：刷新字体重试一次
                     try {
+                        _ftInvalidatePsFontCache();
                         if (app && typeof app.refreshFonts === "function") app.refreshFonts();
-                        ti.font = fontName;
-                    } catch (eFont2) {
-                        res.fontError = String(fontName);
-                    }
+                        _ftApplyFontToTextLayer(layer, fontName);
+                        fontApplied = _ftTextLayerHasFont(layer, fontName);
+                    } catch (eFont2) { fontApplied = false; }
                 }
+                if (!fontApplied) res.fontError = String(fontName);
             }
 
             // 单个文字图层（单段，含单行或多行/多列）：结合选区宽高、PPI 与分段数直接计算字号与行距
@@ -2135,8 +2340,8 @@ function ps_ocrGenerateTextLayers(payloadJson) {
                         selX, selY, selX2, selY2, resUnit, fontPx);
                 } catch (eDirect) { fittedDirect = false; }
                 if (fittedDirect) {
-                    _ftOcrApplyLineStyle(layer, ti, ln.style, fontPx);
-                    _ftOcrApplyLineRotation(layer, ln.style);
+                    if (vert) _ftOcrForceVerticalPunctuation(layer);
+                    genLayers.push(layer);
                     if (isNew) created++; else updated++;
                     lastLayer = layer;
                     res.layers.push({
@@ -2184,12 +2389,6 @@ function ps_ocrGenerateTextLayers(payloadJson) {
                 layer.translate(UnitValue(tcx - lcx, "px"), UnitValue(tcy - lcy, "px"));
             } catch (eBounds) { }
 
-            // 原稿样式：填充色 / 斜体 / 加粗 / 描边 / 旋转（在定位缩放之后套，不影响原有排版计算）
-            try {
-                _ftOcrApplyLineStyle(layer, ti, ln.style, fontPx);
-                _ftOcrApplyLineRotation(layer, ln.style);
-            } catch (eStyle) { }
-
             // 记录目标框位置，稍后在选区内均匀排列（每次选区追加的多段若混在一起则保持原位）
             if (!boxInsideSel) layoutSameSel = false;
             if (absX < unionX1) unionX1 = absX;
@@ -2204,6 +2403,7 @@ function ps_ocrGenerateTextLayers(payloadJson) {
                 nLines: lineCount
             });
 
+            genLayers.push(layer);
             if (isNew) created++; else updated++;
             lastLayer = layer;
             res.layers.push({
@@ -2217,7 +2417,7 @@ function ps_ocrGenerateTextLayers(payloadJson) {
         // 多个文字图层在同一选区内：四边边距 = 层间距的一半；统一按选区均匀排版
         // 目标范围优先用各段 OCR 文字框的并集；没有可用文字框时退回识别选区 bounds。
         try {
-            if (layoutAll && layoutSameSel && layoutItems.length >= 2) {
+            if (layoutAll && !fixedBoxes && layoutSameSel && layoutItems.length >= 2) {
                 var distX1 = selX, distY1 = selY, distX2 = selX2, distY2 = selY2;
                 if (unionX2 - unionX1 >= 4 && unionY2 - unionY1 >= 4) {
                     distX1 = unionX1; distY1 = unionY1; distX2 = unionX2; distY2 = unionY2;
@@ -2226,10 +2426,46 @@ function ps_ocrGenerateTextLayers(payloadJson) {
             }
         } catch (eLayout) { }
 
+        // 竖排段落里的「～ … |」等方向性标点统一上下排列（放在所有缩放 / 排版之后）
+        for (var pi = 0; pi < layoutItems.length; pi++) {
+            if (layoutItems[pi].vertical) _ftOcrForceVerticalPunctuation(layoutItems[pi].layer);
+        }
+
         if (!lastLayer) {
             try { if (group.artLayers.length === 0 && group.layers.length === 0) group.remove(); } catch (eRm) { }
             res.reason = "no-lines";
             return _ftStringify(res);
+        }
+
+        // 生成后回读每个文字图层的实际字体段：找出 PS 静默回退到其它字体的字符（缺字回退）
+        var fbMap = {}, fbOrder = [];
+        for (var gi2 = 0; gi2 < genLayers.length; gi2++) {
+            var fl = genLayers[gi2];
+            if (!fl) continue;
+            try {
+                var fref = new ActionReference();
+                fref.putIdentifier(charIDToTypeID("Lyr "), fl.id);
+                var ftk = executeActionGet(fref).getObjectValue(stringIDToTypeID("textKey"));
+                var ftext = String(ftk.getString(stringIDToTypeID("textKey")) || "");
+                var frs = ftk.getList(stringIDToTypeID("textStyleRange"));
+                for (var fri = 0; fri < frs.count; fri++) {
+                    var fr = frs.getObjectValue(fri);
+                    var fst = fr.getObjectValue(stringIDToTypeID("textStyle"));
+                    var fps = String(fst.getString(stringIDToTypeID("fontPostScriptName")) || "");
+                    if (!fps || fps.toLowerCase() === String(fontName || "").toLowerCase()) continue;
+                    var fchars = ftext.substring(fr.getInteger(stringIDToTypeID("from")), fr.getInteger(stringIDToTypeID("to"))).replace(/[\r\n]/g, "");
+                    if (!fchars) continue;
+                    if (!fbMap[fps]) { fbMap[fps] = ""; fbOrder.push(fps); }
+                    for (var fci = 0; fci < fchars.length; fci++) {
+                        var ch1 = fchars.charAt(fci);
+                        if (fbMap[fps].indexOf(ch1) < 0) fbMap[fps] += ch1;
+                    }
+                }
+            } catch (eFb) { }
+        }
+        res.fallbackFonts = [];
+        for (var foi = 0; foi < fbOrder.length; foi++) {
+            res.fallbackFonts.push({ font: fbOrder[foi], chars: fbMap[fbOrder[foi]] });
         }
 
         res.ok = true;
@@ -2538,7 +2774,6 @@ function ps_ocrCheckLayers(payloadJson) {
 var FT_REPAIR_SEL_CHANNEL = "LaMa_选区缓存";
 var FT_REPAIR_BASE_NAME = "修补选区";
 var FT_REPAIR_FINAL_TAG = " [最终]";
-var FT_REPAIR_FINAL_NAME = "LaMa_修复";
 var FT_REPAIR_GROUP_NAME = "修补图层";
 // 修补目标图层的持久化记录文件（与面板 configDir 一致：<插件>/data/repair/repair-target.json）
 // 开始修补时记录用户选中的图层；全部采用时优先用它创建智能对象。
@@ -3310,28 +3545,6 @@ function _ftRepairSoloShow(doc, group, target) {
     } catch (e) { }
 }
 
-// 记录「修补图层」组及内部图层当前可见性，供对比原图/Alt 独显结束后原样恢复
-function _ftRepairCaptureVisibility(doc, g) {
-    var snap = { groupId: 0, groupName: "", groupVisible: true, items: [] };
-    if (!g) return snap;
-    try { snap.groupId = Number(g.id) || 0; } catch (e0) { }
-    try { snap.groupName = String(g.name || ""); } catch (e1) { }
-    try { snap.groupVisible = !!g.visible; } catch (e2) { }
-    try {
-        for (var i = 0; i < g.layers.length; i++) {
-            var L = g.layers[i];
-            snap.items.push({ name: String(L.name), visible: !!L.visible, isFolder: L.typename === "LayerSet" });
-            if (L.typename === "LayerSet") {
-                for (var j = 0; j < L.layers.length; j++) {
-                    var C = L.layers[j];
-                    if (C.typename === "ArtLayer") snap.items.push({ name: String(C.name), visible: !!C.visible, isFolder: false });
-                }
-            }
-        }
-    } catch (e3) { }
-    return snap;
-}
-
 function _ftRepairSnapValid(doc, snap) {
     if (!snap) return false;
     try {
@@ -3340,29 +3553,6 @@ function _ftRepairSnapValid(doc, snap) {
         if (snap.groupId && Number(g.id) !== snap.groupId) return false;
         return true;
     } catch (e) { return false; }
-}
-
-function _ftRepairSnapLookup(snap, name) {
-    if (!snap || !snap.items) return null;
-    try {
-        for (var i = 0; i < snap.items.length; i++) {
-            var it = snap.items[i];
-            if (it && String(it.name) === String(name)) return !!it.visible;
-        }
-    } catch (e) { }
-    return null;
-}
-
-function _ftRepairSnapMap(snap) {
-    var map = {};
-    if (!snap || !snap.items) return map;
-    try {
-        for (var i = 0; i < snap.items.length; i++) {
-            var it = snap.items[i];
-            if (it) map[String(it.name)] = !!it.visible;
-        }
-    } catch (e) { }
-    return map;
 }
 
 function _ftRepairRestoreVisibility(doc, g, snap) {
@@ -4193,70 +4383,6 @@ function ps_repairAltSoloStop(payloadJson) {
         }
         res.ok = true;
         res.active = false;
-        _ftRepairCopyLayerList(res, doc);
-        return _ftStringify(res);
-    } catch (e) {
-        res.ok = false; res.reason = res.reason || "exception"; res.message = _ftOcrErrMsg(e);
-        return _ftStringify(res);
-    } finally {
-        try { if (prevDialogs !== null) app.displayDialogs = prevDialogs; } catch (eD) { }
-    }
-}
-
-// 设为最终版 / 取消最终版：用图层名后缀「 [最终]」持久化在文档里，并切换图层颜色标签（绿色）
-function ps_repairSetFinal(payloadJson) {
-    var res = { ok: false, reason: "", message: "", docName: "", groupName: FT_REPAIR_GROUP_NAME, hasGroup: false, layers: [], finalName: "", isFinal: false, compareActive: false, altSoloActive: false };
-    var prevDialogs = null;
-    try {
-        var data = _ftRepairParsePayload(payloadJson);
-        if (!data) { res.reason = "bad-json"; return _ftStringify(res); }
-        if (app.documents.length === 0) { res.reason = "no-doc"; return _ftStringify(res); }
-        var name = String(data.name || "");
-        if (!name) { res.reason = "no-layer"; return _ftStringify(res); }
-        var doc = app.activeDocument;
-        var g = _ftRepairFindGroup(doc);
-        if (!g) { res.reason = "no-layer"; return _ftStringify(res); }
-        var target = _ftRepairFindArtLayer(g, name);
-        if (!target) { res.reason = "no-layer"; return _ftStringify(res); }
-        prevDialogs = app.displayDialogs;
-        app.displayDialogs = DialogModes.NO;
-        _ftRepairClearTemporaryModes(doc);
-        var curFinal = _ftRepairIsFinalName(target.name);
-        var wantFinal = (typeof data.isFinal === "boolean") ? data.isFinal : !curFinal;
-        var baseTarget = _ftRepairStripFinal(target.name);
-        var parent = _ftRepairFindLayerParent(doc, target);
-        if (wantFinal) {
-            var rootP = _ftRepairParseName(baseTarget);
-            var rootNum = rootP ? rootP.root : 0;
-            var scope = parent && parent !== g ? parent : g;
-            try {
-                for (var i = 0; i < scope.layers.length; i++) {
-                    var sib = scope.layers[i];
-                    if (sib.typename !== "ArtLayer" || sib === target) continue;
-                    if (scope === g && rootNum > 0 && _ftRepairRootNum(sib.name) !== rootNum) continue;
-                    var sibBase = _ftRepairStripFinal(String(sib.name));
-                    if (String(sib.name) !== sibBase) { try { sib.name = sibBase; } catch (eN1) { } }
-                    _ftOcrSetLayerColor(sib, "blue");
-                }
-            } catch (eSib) { }
-            try { target.name = baseTarget + FT_REPAIR_FINAL_TAG; } catch (eN2) { }
-            _ftOcrSetLayerColor(target, "green");
-            // 设为最终版时立即显示该版本（文件夹内互斥独显）
-            try { g.visible = true; } catch (eGV) { }
-            if (parent && parent !== g) {
-                _ftRepairSoloShow(doc, g, target);
-                try { parent.visible = true; } catch (eP) { }
-            } else {
-                try { target.visible = true; } catch (eT) { }
-            }
-        } else {
-            if (String(target.name) !== baseTarget) { try { target.name = baseTarget; } catch (eN3) { } }
-            _ftOcrSetLayerColor(target, "blue");
-        }
-        res.ok = true;
-        res.layerName = String(target.name);
-        res.finalName = String(target.name);
-        res.isFinal = wantFinal;
         _ftRepairCopyLayerList(res, doc);
         return _ftStringify(res);
     } catch (e) {

@@ -44,6 +44,10 @@ function dragSortClear() {
 // cfg = { item, container, itemsFn, onCommit(target, before), onTap }
 function dragSortBegin(cfg, ev) {
     dragSortClear();
+    var rect = null;
+    try { rect = cfg.item.getBoundingClientRect(); } catch (eR) { rect = null; }
+    var offX = rect ? (ev.clientX - rect.left) : 0;
+    var offY = rect ? (ev.clientY - rect.top) : 0;
     g_dragSort = {
         item: cfg.item,
         container: cfg.container,
@@ -52,6 +56,8 @@ function dragSortBegin(cfg, ev) {
         onTap: cfg.onTap || null,
         startX: ev.pageX,
         startY: ev.pageY,
+        offsetX: offX,
+        offsetY: offY,
         moved: false,
         dropTarget: null,
         dropBefore: false,
@@ -71,71 +77,9 @@ function dragSortOthers(d) {
     return out;
 }
 
-// 跟手的「幽灵块」：克隆一个标签贴在鼠标上，让拖动更有实体感
-function dragSortGhost(d, e) {
-    var r = d.item.getBoundingClientRect();
-    var cs = window.getComputedStyle(d.item);
-    var g = d.item.cloneNode(true);
+// 拖动幽灵块：已移到 tags.js
 
-    // 克隆体会被 append 到 body，这里把关键样式内联过来
-    g.removeAttribute("id");
-    g.className = "tag-drag-ghost";
-    var del = g.querySelector(".tm_del");
-    if (del) del.parentNode.removeChild(del);
-    g.style.position = "fixed";
-    g.style.zIndex = "9999";
-    g.style.pointerEvents = "none";
-    g.style.margin = "0";
-    g.style.boxSizing = "border-box";
-    g.style.display = "-webkit-flex";
-    g.style.display = "flex";
-    g.style.alignItems = "center";
-    g.style.justifyContent = "center";
-    g.style.width = r.width + "px";
-    g.style.height = r.height + "px";
-    g.style.padding = cs.padding;
-    g.style.fontSize = cs.fontSize;
-    g.style.fontFamily = cs.fontFamily;
-    g.style.lineHeight = cs.lineHeight;
-    g.style.color = cs.color;
-    g.style.backgroundColor = cs.backgroundColor;
-    g.style.border = cs.border;
-    g.style.borderRadius = cs.borderRadius;
-    g.style.whiteSpace = "nowrap";
-    g.style.boxShadow = "0 8px 18px rgba(0, 0, 0, 0.3)";
-    g.style.transform = "scale(1.06) rotate(-1.5deg)";
-    g.style.left = (e.clientX - Math.min(r.width / 2, 22)) + "px";
-    g.style.top = (e.clientY - r.height / 2) + "px";
-
-    document.body.appendChild(g);
-    d.ghost = g;
-    d.ghostW = r.width;
-    d.ghostH = r.height;
-    dragSortPlaceGhost(d, e);
-}
-
-// 幽灵块跟随鼠标：向左不伸出太多（避免长标签挡住前面的标签），并限制在面板内
-function dragSortPlaceGhost(d, e) {
-    if (!d || !d.ghost) return;
-    var left = e.clientX - Math.min(d.ghostW / 2, 22);
-    var maxLeft = window.innerWidth - d.ghostW - 4;
-    if (left > maxLeft) left = maxLeft;
-    if (left < 2) left = 2;
-    var top = e.clientY - d.ghostH / 2;
-    var maxTop = window.innerHeight - d.ghostH - 4;
-    if (top > maxTop) top = maxTop;
-    if (top < 2) top = 2;
-    d.ghost.style.left = Math.round(left) + "px";
-    d.ghost.style.top = Math.round(top) + "px";
-}
-
-function dragSortLine(d) {
-    var line = document.createElement("div");
-    line.className = "tag-drop-line";
-    d.container.appendChild(line);
-    d.line = line;
-}
-
+// 幽灵块定位 / 插入指示线：已移到 tags.js
 function dragSortMove(e) {
     var d = g_dragSort;
     if (!d) return;
@@ -151,33 +95,79 @@ function dragSortMove(e) {
 
     if (d.ghost) dragSortPlaceGhost(d, e);
 
-    // 找到最近的兄弟标签：纵向差距加权，避免多行标签时跳到别的行
+    // 只在当前分类容器内找目标：拖出分类范围就取消落位
     var items = dragSortOthers(d);
     var best = null;
-    var bestScore = Infinity;
     var before = false;
-    for (var i = 0; i < items.length; i++) {
-        var r = items[i].getBoundingClientRect();
-        var cx = r.left + r.width / 2;
-        var cy = r.top + r.height / 2;
-        var score = Math.abs(e.clientY - cy) * 10 + Math.abs(e.clientX - cx);
-        if (score < bestScore) {
-            bestScore = score;
-            best = items[i];
-            before = e.clientX < cx;
+    var cr = d.container.getBoundingClientRect();
+    var isCard = !!(d.item.classList && d.item.classList.contains("tm_group"));
+    var outMargin = isCard ? 12 : 6;
+    if (e.clientX < cr.left - outMargin || e.clientX > cr.right + outMargin ||
+        e.clientY < cr.top - outMargin || e.clientY > cr.bottom + outMargin) {
+        items = [];
+    }
+    if (items.length) {
+        if (isCard) {
+            // 大类卡片纵向排序：以目标卡片中线为准，拖动超过 1/2 才切换前后
+            for (var ci = 0; ci < items.length; ci++) {
+                var rb = items[ci].getBoundingClientRect();
+                var cy = rb.top + rb.height / 2;
+                if (e.clientY < cy) { best = items[ci]; before = true; break; }
+                best = items[ci]; before = false;
+            }
+        } else {
+            // 标签胶囊（可能多行）：先找所在行，再以同行标签中线为准（过半才换位）
+            var rows = [], rowOrder = [];
+            for (var ri = 0; ri < items.length; ri++) {
+                var rc = items[ri].getBoundingClientRect();
+                var rcy = rc.top + rc.height / 2;
+                var key = null;
+                for (var rk = 0; rk < rowOrder.length; rk++) {
+                    if (Math.abs(rowOrder[rk] - rcy) <= Math.max(8, rc.height * 0.55)) { key = rk; break; }
+                }
+                if (key === null) {
+                    key = rows.length;
+                    rows.push([]);
+                    rowOrder.push(rcy);
+                }
+                rows[key].push(items[ri]);
+            }
+            var bestRow = 0, bestDy = Infinity;
+            for (var rr = 0; rr < rows.length; rr++) {
+                var dy = Math.abs(e.clientY - rowOrder[rr]);
+                if (dy < bestDy) { bestDy = dy; bestRow = rr; }
+            }
+            var rowItems = rows[bestRow] || [];
+            rowItems.sort(function (a, b) { return a.getBoundingClientRect().left - b.getBoundingClientRect().left; });
+            for (var xi = 0; xi < rowItems.length; xi++) {
+                var rx = rowItems[xi].getBoundingClientRect();
+                var cx = rx.left + rx.width / 2;
+                if (e.clientX < cx) { best = rowItems[xi]; before = true; break; }
+                best = rowItems[xi]; before = false;
+            }
         }
     }
     d.dropTarget = best;
     d.dropBefore = before;
 
-    if (d.line && best) {
-        var br = best.getBoundingClientRect();
-        var cr = d.container.getBoundingClientRect();
-        var lineLeft = (before ? br.left : br.right) - cr.left - 1;
-        d.line.style.left = Math.max(0, Math.round(lineLeft)) + "px";
-        d.line.style.top = Math.round(br.top - cr.top + 2) + "px";
-        d.line.style.height = Math.max(10, Math.round(br.height - 4)) + "px";
-        d.line.style.opacity = "1";
+    if (d.line) {
+        if (best) {
+            var br = best.getBoundingClientRect();
+            if (isCard) {
+                d.line.style.left = Math.max(0, Math.round(br.left - cr.left)) + "px";
+                d.line.style.width = Math.max(20, Math.round(br.width)) + "px";
+                d.line.style.height = "2px";
+                d.line.style.top = Math.round((before ? br.top - cr.top - 2 : br.bottom - cr.top)) + "px";
+            } else {
+                var lineLeft = (before ? br.left : br.right) - cr.left - 1;
+                d.line.style.left = Math.max(0, Math.round(lineLeft)) + "px";
+                d.line.style.top = Math.round(br.top - cr.top + 2) + "px";
+                d.line.style.height = Math.max(10, Math.round(br.height - 4)) + "px";
+            }
+            d.line.style.opacity = "1";
+        } else {
+            d.line.style.opacity = "0";
+        }
     }
 }
 
@@ -219,12 +209,12 @@ function dragSortCommit() {
             node.style.transition = "none";
             node.style.transform = "translate(" + mx + "px," + my + "px)";
             window.requestAnimationFrame(function () {
-                node.style.transition = "transform .2s cubic-bezier(.2, .8, .2, 1)";
+                node.style.transition = "transform .18s cubic-bezier(.22, .61, .36, 1)";
                 node.style.transform = "";
                 setTimeout(function () {
                     node.style.transition = "";
                     node.style.transform = "";
-                }, 260);
+                }, 240);
             });
         })(el, dx, dy);
     }
@@ -239,7 +229,7 @@ var g_overHeightDirty = false; // 标签栏在隐藏状态下没量到高度，�
 
 //-------------------------------全局提示卡片------------------------------------
 // 整个插件的提示统一为底部居中的小卡片（与 OCR 识别页同款）：
-// - 成功 / 普通 fa-check-circle、warn fa-exclamation-circle、error fa-times-circle
+// - 图标统一线框优先：成功 / 普通 fa-check-circle-o、warn fa-exclamation-circle（FA4.7 无线框版）、error fa-times-circle-o
 // - 同时只显示一条；新提示出现时直接替换文字 / 图标并重新计时，不重复播入场动画
 // - 显示 2 秒（warn / error 3.6 秒）后淡出，220ms 后加 hide 收尾
 // - 切换页面时立即清空，避免残留
@@ -251,8 +241,8 @@ var g_fcClipHideTimer = 0;      // 已复制字体提示条淡出后加 hide 的
 
 function ftNoticeIcon(type) {
     if (type === "warn") return "fa-exclamation-circle";
-    if (type === "error") return "fa-times-circle";
-    return "fa-check-circle";
+    if (type === "error") return "fa-times-circle-o";
+    return "fa-check-circle-o";
 }
 
 function ftNoticeBar() {
@@ -260,7 +250,7 @@ function ftNoticeBar() {
     if ($bar.length === 0) {
         $bar = $(
             '<div class="fc_noticebar hide" id="ft_noticebar">' +
-            '<i class="fa fa-check-circle"></i>' +
+            '<i class="fa fa-check-circle-o"></i>' +
             '<span class="fc_notice_text"></span>' +
             '</div>'
         ).appendTo("body");
@@ -384,31 +374,37 @@ function ftNoticeBottomOffset() {
 // 提示正在显示时页面底部布局变化（如开始选择字体出现操作栏、窗口缩放）→ 实时重算高度
 function ftRefreshNoticeBottom() {
     var $bar = $("#ft_noticebar");
-    if (!$bar.length || !$bar.hasClass("show")) return;
+    if (!$bar.length || !$bar.hasClass("show") || $bar.hasClass("notice-center")) return;
     var off = ftNoticeBottomOffset();
     $bar.css("bottom", off > 0 ? off + "px" : "");
 }
 
 $(window).on("resize", function () { ftRefreshNoticeBottom(); });
 
-// 全局唯一提示入口：text 提示文字，type 为 "" / "warn" / "error"
-function showFtNotice(text, type) {
+// 全局唯一提示入口：text 提示文字，type 为 "" / "warn" / "error"；center=true 时在面板上下左右居中显示
+// isHtml=true 时 text 作为 HTML 渲染（调用方需自行转义用户内容，用于局部加粗等）
+function showFtNotice(text, type, center, sticky, isHtml) {
     var $bar = ftNoticeBar();
     if (!$bar.length) return;
     if (g_noticeTimer) { clearTimeout(g_noticeTimer); g_noticeTimer = 0; }
     if (g_noticeEndTimer) { clearTimeout(g_noticeEndTimer); g_noticeEndTimer = 0; }
     if (g_noticeDelayTimer) { clearTimeout(g_noticeDelayTimer); g_noticeDelayTimer = 0; }
 
-    var bottomOff = ftNoticeBottomOffset();
-    $bar.css("bottom", bottomOff > 0 ? bottomOff + "px" : "");
+    if (center) {
+        $bar.addClass("notice-center").css("bottom", "");
+    } else {
+        $bar.removeClass("notice-center");
+        var bottomOff = ftNoticeBottomOffset();
+        $bar.css("bottom", bottomOff > 0 ? bottomOff + "px" : "");
+    }
     $bar.removeClass("hide warn error").addClass(type || "");
     $bar.children(".fa").attr("class", "fa " + ftNoticeIcon(type));
-    $bar.find(".fc_notice_text").text(String(text || ""));
+    $bar.find(".fc_notice_text")[isHtml ? "html" : "text"](String(text || ""));
 
     g_noticeActive = true;
     // 已经在显示中：直接换文字并重新计时，不重复播入场动画（与 OCR 识别页一致）
     if ($bar.hasClass("show")) {
-        ftScheduleNoticeDismiss(type);
+        if (!sticky) ftScheduleNoticeDismiss(type);
         return;
     }
 
@@ -422,17 +418,22 @@ function showFtNotice(text, type) {
         g_noticeDelayTimer = setTimeout(function () {
             g_noticeDelayTimer = 0;
             ftShowNoticeBarIn();
-            ftScheduleNoticeDismiss(type);
+            if (!sticky) ftScheduleNoticeDismiss(type);
         }, 140);
     } else {
         ftShowNoticeBarIn();
-        ftScheduleNoticeDismiss(type);
+        if (!sticky) ftScheduleNoticeDismiss(type);
     }
 }
 
 // 非阻塞提示条，替代原来会阻塞 Photoshop 的 alert（所有页面统一走底部提示卡片）
-function showToast(text, type) {
-    showFtNotice(text, type);
+function showToast(text, type, sticky) {
+    showFtNotice(text, type, false, sticky);
+}
+
+// 带简单 HTML（如局部加粗）的提示条：html 需由调用方转义用户输入
+function showToastHtml(html, type, sticky) {
+    showFtNotice(html, type, false, sticky, true);
 }
 
 // 关键前置条件提示（无文字图层 / 无可筛选字体等）：统一为警告样式
@@ -627,7 +628,7 @@ function getTagLabel(bar, tag) {
 
 var g_settings = {
     theme: "",
-    fontSize: 16,
+    fontSize: 18,
     viewMode: 2,
     previewText: "",
     // 标签筛选栏是否隐藏（持久化：重启面板后保持上次的显隐状态）
@@ -651,8 +652,10 @@ var g_settings = {
     userOrder: [],
     // 被「解散」的标签：不再显示在标签栏，但字体上的标签值仍保留
     hiddenTags: { lang: [], user: [] },
-    // 标签大类：语言 / 自定义 / 用户新建的大类（name 可改，field 决定存在字体的哪个字段上）
+    // 标签大类：语言 / 厂商 / 自定义 / 用户新建的大类（name 可改，field 决定存在字体的哪个字段上）
     tagGroups: [],
+    // 标签数据结构版本：2 = 按大类分开存储（旧版 1 = 功能标签在 tags_lang / Fonts.json 扁平 tags）
+    tagSchemaVersion: 1,
     // 主界面标签大类是否已展开（超出设定数量时点顶部「更多」展开，状态会记住）
     tagBarsExpanded: false,
     // 是否在主界面顶部显示「更多」图标按钮
@@ -661,6 +664,8 @@ var g_settings = {
     tagMoreLimit: 3,
     // 是否已经完成「功能栏手动维护」的首次清理（清掉旧版自动生成的语言等标签）
     funcBarCleaned: false,
+    // 是否已经完成一次「从字体文件自动识别语言 / 厂商」的首次填充
+    autoTagLangVendorDone: false,
     // OCR 生成图层字体：OCR 识别文字生成文字图层时使用的字体（postScriptName；空字符串 = 自动：优先当前选中的字体）
     ocrGenerateFont: "",
     ocrGenerateFontLast: "",   // 上次 OCR 生成文字实际用到的字体 PostScript 名（「自动」时优先用它）
@@ -757,7 +762,7 @@ function migrateLegacyConfig() {
                 copied++;
             }
         }
-        if (copied > 0) console.log("[漫嵌] 已把旧数据迁移到插件目录 data（" + copied + " 个文件）");
+        if (copied > 0) ftDebug("[漫嵌] 已把旧数据迁移到插件目录 data（" + copied + " 个文件）");
         writeMarker();
 
         function writeMarker() {
@@ -766,7 +771,7 @@ function migrateLegacyConfig() {
         }
     }
     catch (e) {
-        console.log("迁移旧配置失败：" + e);
+        ftDebug("迁移旧配置失败：" + e);
     }
 }
 
@@ -818,6 +823,8 @@ function loadSettings() {
             g_settings.tagMoreLimit = Math.max(1, Math.min(20, Math.round(s.tagMoreLimit)));
         }
         if (typeof s.funcBarCleaned === "boolean") g_settings.funcBarCleaned = s.funcBarCleaned;
+        if (typeof s.autoTagLangVendorDone === "boolean") g_settings.autoTagLangVendorDone = s.autoTagLangVendorDone;
+        g_settings.tagSchemaVersion = (Number(s.tagSchemaVersion) >= 2) ? 2 : 1;
         if (typeof s.ocrGenerateFont === "string") g_settings.ocrGenerateFont = s.ocrGenerateFont;
         if (typeof s.ocrGenerateFontLast === "string") g_settings.ocrGenerateFontLast = s.ocrGenerateFontLast;
         if (s.fontDisplayNames && typeof s.fontDisplayNames === "object") {
@@ -892,20 +899,15 @@ function loadSettings() {
         }
         // 标签大类：新格式直接用 tagGroups，老格式从 langTags / customTags 迁移过来
         g_settings.tagGroups = readTagGroupsFromSettings(s);
-        // 主界面原来的「语言」栏改名为「功能」栏（兼容旧设置里保存的名字）
-        var laLoaded = findTagGroupIn(g_settings.tagGroups, "la");
-        if (laLoaded && (!laLoaded.name || laLoaded.name === "语言")) laLoaded.name = "功能";
+        g_tagGroupsInitialized = true;
         if (s.tagNames && typeof s.tagNames === "object") {
             for (var k in g_settings.tagNames) {
                 if (typeof s.tagNames[k] === "string") g_settings.tagNames[k] = s.tagNames[k];
             }
-            // 老版本用 tagNames 给「语言 / 自定义」改过名，迁移成大类的名字
-            var legacyLa = $.trim(s.tagNames.lang || "");
+            // 老版本用 tagNames 给「自定义」改过名，迁移成大类的名字（语言已改为新默认）
             var legacyUs = $.trim(s.tagNames.user || "");
-            var laG = findTagGroupIn(g_settings.tagGroups, "la");
             var usG = findTagGroupIn(g_settings.tagGroups, "us");
-            if (legacyLa && legacyLa !== "语言" && laG) laG.name = legacyLa;
-            if (legacyUs && usG) usG.name = legacyUs;
+            if (legacyUs && legacyUs !== "自定义" && legacyUs !== "功能" && usG) usG.name = legacyUs;
         }
 
         g_themeOverride = g_settings.theme;
@@ -920,7 +922,7 @@ function loadSettings() {
         };
     }
     catch (e) {
-        console.log("读取设置失败：" + e);
+        ftDebug("读取设置失败：" + e);
     }
 }
 
@@ -954,21 +956,12 @@ function saveSettingsNow() {
         g_settingsSaveTimer = null;
     }
     try {
-        g_settings.tagNames = {
-            lang: g_diyTagsname.lang,
-            com: g_diyTagsname.com,
-            type: g_diyTagsname.type,
-            weight: g_diyTagsname.weight,
-            user: g_diyTagsname.user
-        };
-        // 老字段跟着大类一起更新，保证旧版本 / 旧代码读到的数据一致
-        if (typeof syncLegacyTagSettings === "function") syncLegacyTagSettings();
         var dir = getConfigDir();
         window.cep.fs.makedir(dir);
         ftWriteFileAtomic(getSettingsPath(), JSON.stringify(g_settings));
     }
     catch (e) {
-        console.log("保存设置失败：" + e);
+        ftDebug("保存设置失败：" + e);
     }
 }
 
@@ -991,6 +984,7 @@ var Fontages = function () {
 
         firstName: "",
         tags_lang: [],       //语言
+        tags_vendor: [],     //厂商
         tags_com: [],        //发行商
         tags_type: [],       //类型
         tags_weight: [],     //字重
@@ -1055,6 +1049,7 @@ Fontages.prototype.add = function (name, family, postScriptName, style, id) {
 
         firstname: "",
         tags_lang: [],    //语言（新字体默认无标签）
+        tags_vendor: [],  //厂商
         tags_com: [],        //发行商
         tags_type: [],       //类型
         tags_weight: fontGetWeigth(style),     //字重
@@ -1220,7 +1215,7 @@ Fontages.prototype.removeFontFromGroup = function (fid, insertOffset) {
         }
     }
     else {
-        //console.log("Index 未找到");
+        //ftDebug("Index 未找到");
     }
 }
 
@@ -1263,7 +1258,7 @@ Fontages.prototype.removeUnableFonts = function (o) {
             if (list[i]._type == "font") {
 
                 if (Temp_fontages.findByPSName(list[i].postScriptName) === undefined) {
-                    console.log("remve unable font:" + list[i].name);
+                    ftDebug("remve unable font:" + list[i].name);
                     list.splice(i, 1);
                     i--;
                     removed++;
@@ -1302,7 +1297,7 @@ Fontages.prototype.moveFontToGroup = function (fid, group) {
         }
     }
     else {
-        //console.log("Index 未找到");
+        //ftDebug("Index 未找到");
     }
 }
 
@@ -1388,7 +1383,7 @@ function loadJSX(fileName) {
         // 以前没有回调，加载失败完全静默，表现为「定位/检测字体报错」却查不到原因
         var raw = String(r === undefined || r === null ? "" : r);
         if (raw.toLowerCase().indexOf("error") !== -1) {
-            console.log("[漫嵌] 加载 " + fileName + " 失败：" + raw);
+            ftDebug("[漫嵌] 加载 " + fileName + " 失败：" + raw);
             showToast("加载 " + fileName + " 失败，部分功能可能不可用", "error");
         }
     });
@@ -1402,7 +1397,7 @@ loadJSX("jsx_main.jsx");
 
 // 排查「改了没生效」用：控制台首行会打印面板是否重新加载、以及实际加载的扩展目录。
 // 如果这里显示的目录不是你在改的项目目录，说明 Photoshop 加载的是另一份副本。
-console.log("[漫嵌] 面板已加载 | 程序目录：" + ftProgramBaseDir() +
+ftDebug("[漫嵌] 面板已加载 | 程序目录：" + ftProgramBaseDir() +
     " | 字体库：" + getFontsFolderPath());
 
 
@@ -1472,8 +1467,11 @@ function getFontsFolderPath() {
             var fsMod = require("fs");
             if (sibling && fsMod.existsSync(sibling)) return sibling;
             if (fsMod.existsSync(legacy)) return legacy;
+            // Fonts 文件夹不存在时自动建空文件夹，不再报「未找到 Fonts 文件夹」
+            if (sibling) { fsMod.mkdirSync(sibling, { recursive: true }); return sibling; }
         }
     } catch (eFs) { }
+    if (sibling) mkdirp(sibling);
     return sibling || legacy;
 }
 
@@ -1508,6 +1506,130 @@ function ftFaceUrl(rel) {
         if (extRoot && folder === extRoot + "/Fonts") prefix = "Fonts/";
     } catch (ePrefix) { prefix = "../Fonts/"; }
     return prefix + parts.join("/");
+}
+
+// 有些字体（例如字体管家系列）的 vhea 表版本号写成了 0x00010001，
+// Windows / Photoshop 能正常显示，但 Chromium 的 OTS 校验会直接拒绝加载，
+// 导致列表名称和预览都退回系统默认字体。这里在加载前检测并修正字体副本到 data/fontcache，
+// 不改动 Fonts 里的原字体文件。
+var g_ftDisplayUrlCache = Object.create(null);
+function ftEncodeUrlPath(rel) {
+    var parts = String(rel || "").replace(/\\/g, "/").split("/");
+    for (var i = 0; i < parts.length; i++) parts[i] = encodeURIComponent(parts[i]);
+    return parts.join("/");
+}
+function ftMkdirIfNeeded(fsMod, dir) {
+    try {
+        if (fsMod.existsSync(dir)) return true;
+        fsMod.mkdirSync(dir);
+        return true;
+    } catch (e) { }
+    // 兼容不支持 recursive 的旧 Node：逐级创建
+    var parts = String(dir || "").replace(/\\/g, "/").split("/");
+    var cur = "";
+    for (var i = 0; i < parts.length; i++) {
+        var seg = parts[i];
+        if (!seg) { if (i === 0) cur = "/"; continue; }
+        cur = cur ? (cur.replace(/\/$/, "") + "/" + seg) : seg;
+        try { if (!fsMod.existsSync(cur)) fsMod.mkdirSync(cur); } catch (e2) { }
+    }
+    try { return fsMod.existsSync(dir); } catch (e3) { return false; }
+}
+function ftFontDisplayCacheRel(rec) {
+    var rel = String((rec && (rec.relPath || rec.file)) || "").replace(/\\/g, "/");
+    if (!rel) return "";
+    if (g_ftDisplayUrlCache[rel] !== undefined) return g_ftDisplayUrlCache[rel];
+    var result = "";
+    try {
+        if (typeof require !== "function") { g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var fsMod = require("fs");
+        var folder = getFontsFolderPath();
+        if (!folder) { g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var abs = String(folder).replace(/\\/g, "/").replace(/\/+$/, "") + "/" + rel;
+        if (!fsMod.existsSync(abs)) { g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var fd = fsMod.openSync(abs, "r");
+        var hdr = new Uint8Array(12);
+        var got = 0;
+        try { got = fsMod.readSync(fd, hdr, 0, 12, 0); } finally { }
+        if (got < 12) { try { fsMod.closeSync(fd); } catch (eC1) { } g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var sig = String.fromCharCode(hdr[0], hdr[1], hdr[2], hdr[3]);
+        // TTC 字体集合先跳过（内部每个子字体表偏移不同）
+        if (sig === "ttcf") { try { fsMod.closeSync(fd); } catch (eC2) { } g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var numTables = (hdr[4] << 8) | hdr[5];
+        if (!numTables || numTables > 1024) { try { fsMod.closeSync(fd); } catch (eC3) { } g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var dirBuf = new Uint8Array(numTables * 16);
+        try { fsMod.readSync(fd, dirBuf, 0, numTables * 16, 12); } catch (eDir) { }
+        var vheaOff = 0;
+        for (var t = 0; t < numTables; t++) {
+            var base = t * 16;
+            var tag = String.fromCharCode(dirBuf[base], dirBuf[base + 1], dirBuf[base + 2], dirBuf[base + 3]);
+            if (tag === "vhea") {
+                vheaOff = ((dirBuf[base + 8] << 24) | (dirBuf[base + 9] << 16) | (dirBuf[base + 10] << 8) | dirBuf[base + 11]) >>> 0;
+                break;
+            }
+        }
+        if (!vheaOff) { try { fsMod.closeSync(fd); } catch (eC4) { } g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var verBuf = new Uint8Array(4);
+        try { fsMod.readSync(fd, verBuf, 0, 4, vheaOff); } catch (eVer) { }
+        try { fsMod.closeSync(fd); } catch (eC5) { }
+        var ver = ((verBuf[0] << 24) | (verBuf[1] << 16) | (verBuf[2] << 8) | verBuf[3]) >>> 0;
+        // 1.0 / 1.1 都是标准版本；其它（如 0x00010001）改成 1.0 再给 Chromium 加载
+        if (ver === 0x00010000 || ver === 0x00011000) { g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var data = fsMod.readFileSync(abs);
+        if (vheaOff + 4 > data.length) { g_ftDisplayUrlCache[rel] = ""; return ""; }
+        data[vheaOff] = 0;
+        data[vheaOff + 1] = 1;
+        data[vheaOff + 2] = 0;
+        data[vheaOff + 3] = 0;
+        var st = fsMod.statSync(abs);
+        var mtime = 0;
+        try { mtime = Math.floor(Number(st.mtimeMs || (st.mtime && st.mtime.getTime && st.mtime.getTime()) || 0)); } catch (eMt) { mtime = 0; }
+        var key = (rel.toLowerCase() + "|" + String(st.size || data.length) + "|" + String(mtime));
+        var h = 2166136261;
+        for (var k = 0; k < key.length; k++) {
+            h ^= key.charCodeAt(k);
+            h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
+        }
+        var ext = /\.otf$/i.test(rel) ? ".otf" : ".ttf";
+        var cacheName = "ft" + ("0000000" + h.toString(36)).slice(-7) + ext;
+        var cfgDir = getConfigDir();
+        var baseDir = ftProgramBaseDir();
+        if (!cfgDir || !baseDir) { g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var cacheDir = String(cfgDir).replace(/\\/g, "/").replace(/\/+$/, "") + "/fontcache";
+        if (!ftMkdirIfNeeded(fsMod, cacheDir)) { g_ftDisplayUrlCache[rel] = ""; return ""; }
+        var cacheAbs = cacheDir + "/" + cacheName;
+        if (!fsMod.existsSync(cacheAbs)) fsMod.writeFileSync(cacheAbs, data);
+        var pathMod = require("path");
+        var relFromExt = pathMod.relative(String(baseDir).replace(/\\/g, "/"), cacheAbs);
+        result = ftEncodeUrlPath(relFromExt);
+    } catch (eCache) {
+        result = "";
+    }
+    g_ftDisplayUrlCache[rel] = result;
+    return result;
+}
+function ftFontFaceUrlForRec(rec) {
+    var rel = String((rec && (rec.relPath || rec.file)) || "");
+    var safeUrl = "";
+    try { safeUrl = ftFontDisplayCacheRel(rec); } catch (eSafe) { safeUrl = ""; }
+    if (safeUrl) return safeUrl;
+    return ftFaceUrl(rel);
+}
+// @font-face 的本地字体名兜底：文件字体万一加载失败，若系统已安装同名字体仍能正确预览
+function ftFontLocalFallbackCss(rec) {
+    if (!rec) return "";
+    var cands = [rec.postScriptName, rec.displayName, rec.name, rec.family];
+    var seen = Object.create(null);
+    var out = "";
+    for (var i = 0; i < cands.length; i++) {
+        var nm = stripCssQuotes(cands[i]).replace(/^\s+|\s+$/g, "");
+        if (!nm) continue;
+        var k = nm.toLowerCase();
+        if (seen[k]) continue;
+        seen[k] = true;
+        out += ', local("' + nm + '")';
+    }
+    return out;
 }
 function ftFaceStyleEl() {
     var $style = $("#ft_fonts_folder_faces");
@@ -1552,18 +1674,6 @@ function ftEnsureFaceFromCssFamily(cssFamily) {
     var s = String(cssFamily || "");
     var m = /['"](FTF[A-Za-z0-9_]+)['"]/.exec(s);
     if (m) ftInjectFaceAlias(m[1]);
-}
-function ftEnsureFaceForRow(el) {
-    if (!el) return;
-    var alias = "";
-    try { alias = String(el.getAttribute("data-face-alias") || ""); } catch (eA) { alias = ""; }
-    if (!alias) {
-        try {
-            var m = /['"](FTF[A-Za-z0-9_]+)['"]/.exec(String(el.style.fontFamily || ""));
-            if (m) alias = m[1];
-        } catch (eS) { }
-    }
-    if (alias) ftInjectFaceAlias(alias);
 }
 function ftPrewarmAlias(alias) {
     if (!alias || typeof document === "undefined" || !document.fonts || typeof document.fonts.load !== "function") return;
@@ -1628,9 +1738,9 @@ function injectFontFolderFaces(records, incremental) {
         if (!rec || !rec.file) continue;
         var alias = ftFontFaceAlias(rec);
         if (!alias || nextRules[alias]) continue;
-        var fileUrl = ftFaceUrl(rec.relPath || rec.file);
+        var fileUrl = ftFontFaceUrlForRec(rec);
         nextRules[alias] = "@font-face{font-family:'" + alias + "';src:url(\"" + fileUrl + "\")" +
-            ftFaceFormatHint(rec) + ";font-weight:" + ftFontWeightOf(rec) +
+            ftFaceFormatHint(rec) + ftFontLocalFallbackCss(rec) + ";font-weight:" + ftFontWeightOf(rec) +
             ";font-style:" + ftFontStyleOf(rec) + ";font-display:block;}";
         nextRecs[alias] = rec;
         aliases.push(alias);
@@ -1674,6 +1784,7 @@ function fontMetaForJson(f) {
         style: f.style || "",
         firstname: f.firstname || "",
         tags_lang: $.isArray(f.tags_lang) ? f.tags_lang.slice() : [],
+        tags_vendor: $.isArray(f.tags_vendor) ? f.tags_vendor.slice() : [],
         tags_com: $.isArray(f.tags_com) ? f.tags_com.slice() : [],
         tags_type: $.isArray(f.tags_type) ? f.tags_type.slice() : [],
         tags_weight: $.isArray(f.tags_weight) ? f.tags_weight.slice() : [],
@@ -1686,7 +1797,7 @@ function fontMetaForJson(f) {
         if (k === "_id" || k === "_type" || k === "_file" || k === "_visiable" || k.charAt(0) === "_") continue;
         if (k === "file" || k === "visible" || k === "name" || k === "family" ||
             k === "postScriptName" || k === "style" || k === "firstname" ||
-            k === "tags_lang" || k === "tags_com" || k === "tags_type" ||
+            k === "tags_lang" || k === "tags_vendor" || k === "tags_com" || k === "tags_type" ||
             k === "tags_weight" || k === "tags_user" || k === "tags_other" ||
             k === "tags_favorite") continue;
         var v = f[k];
@@ -1774,7 +1885,7 @@ function syncFontsFolderStructure(cleanupGroups) {
     try {
         var res = FontFolder.syncLayout(folder, items, { cleanupGroups: cleanup });
         if (res && !res.ok) {
-            console.log("[漫嵌] 同步 Fonts 文件夹失败：" + res.error);
+            ftDebug("[漫嵌] 同步 Fonts 文件夹失败：" + res.error);
             showToast("同步 Fonts 文件夹失败：" + (res.error || "未知错误"), "error");
         } else if (res && res.ok) {
             g_lastFolderSyncSig = baseSig;
@@ -1791,7 +1902,7 @@ function syncFontsFolderStructure(cleanupGroups) {
         }
         return res;
     } catch (e) {
-        console.log("[漫嵌] 同步 Fonts 文件夹出错：" + e);
+        ftDebug("[漫嵌] 同步 Fonts 文件夹出错：" + e);
         return null;
     }
 }
@@ -1832,13 +1943,19 @@ function applyScannedFonts(scanRes, addmod) {
     function cleanLangTags(arr) {
         var out = [];
         if (!$.isArray(arr)) return out;
+        // 每个大类只能有一个标签：只保留第一个有效值
         for (var i = 0; i < arr.length; i++) {
-            if (arr[i] && arr[i] !== "无") out.push(arr[i]);
+            if (arr[i] && arr[i] !== "无") { out.push(arr[i]); break; }
         }
         return out;
     }
     function arrCopy(v) {
-        return $.isArray(v) ? v.slice() : [];
+        if (!$.isArray(v)) return [];
+        // 标签大类字段只保留第一个有效值（一个字体同一大类只能有一个标签）
+        for (var i = 0; i < v.length; i++) {
+            if (v[i] && v[i] !== "无") return [v[i]];
+        }
+        return [];
     }
     function buildNewFont(rec, id) {
         var m = metaOf(rec);
@@ -1846,8 +1963,11 @@ function applyScannedFonts(scanRes, addmod) {
         var jm = (rec && rec.meta && typeof rec.meta === "object") ? rec.meta : null;
         var src = jm || old || {};
         var langTags = cleanLangTags(src.tags_lang);
+        // 新导入的字体第一次入库时，从字体文件元数据自动识别语言 / 厂商（用户之后清空不会被反复覆盖）
+        var isNewImport = !jm && !old;
         // 没有详细 JSON 时沿用旧版升级清理逻辑；有 JSON 时按备份内容完整还原
         if (!jm && !keepFuncTags) langTags = [];
+        if (isNewImport && !langTags.length && rec && rec.lang) langTags = [String(rec.lang)];
         // 新导入 / 新扫描的字体不再自动分配语言标签，默认标签保持为空（界面显示为「无」）
         var fav = src.tags_favorite;
         if (fav === undefined && src.favorite !== undefined) fav = src.favorite;
@@ -1875,6 +1995,7 @@ function applyScannedFonts(scanRes, addmod) {
             weight: (rec && Number(rec.weight)) || 0,
             firstname: src.firstname || (old && old.firstname) || "",
             tags_lang: langTags,
+            tags_vendor: (isNewImport && rec && rec.vendor && !(src.tags_vendor && src.tags_vendor.length)) ? [String(rec.vendor)] : arrCopy(src.tags_vendor),
             tags_com: arrCopy(src.tags_com),
             tags_type: arrCopy(src.tags_type),
             tags_weight: arrCopy(src.tags_weight),
@@ -1882,17 +2003,18 @@ function applyScannedFonts(scanRes, addmod) {
             tags_other: arrCopy(src.tags_other),
             tags_favorite: !!fav,
             _file: rec.file || "",
+            _cmapRanges: (rec && rec.cmap && rec.cmap.length) ? rec.cmap : null,
             _origFamily: m.family,
             _visiable: true,
             _id: id,
             _type: "font"
         };
-        // 自定义标签大类（tags_c1 …）与其它额外详细字段
+        // 自定义标签大类（tags_c1 …）与其它额外 tags_* 字段
         for (var k in src) {
             if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
-            if (/^tags_c\d+$/.test(k)) {
-                font[k] = arrCopy(src[k]);
-            }
+            if (k.indexOf("tags_") !== 0 || k === "tags_favorite") continue;
+            if (k === "tags_lang" || k === "tags_vendor" || k === "tags_com" || k === "tags_type" || k === "tags_weight" || k === "tags_user" || k === "tags_other") continue;
+            if ($.isArray(src[k])) font[k] = arrCopy(src[k]);
         }
         if (jm) {
             for (var mk in jm) {
@@ -2203,6 +2325,9 @@ function applyFontsFolderDelta(oldFontages, newFontages) {
     return true;
 }
 
+// 最近一次 Fonts 扫描结果缓存：语言/厂商分类扫描与后续自动填充复用，避免重复同步扫盘
+var g_lastFontScanRecords = null;
+
 function refurFontags(addmod, keepPage, done, retried, quiet) {
     // keepPage：扫描结束后回到扫描前所在的页面
     // quiet：Fonts 文件夹监听触发的静默更新，只增量改变化的那几项，不整表重绘 / 不滚动定位
@@ -2226,7 +2351,7 @@ function refurFontags(addmod, keepPage, done, retried, quiet) {
         if (mySeq !== g_scanSeq) return;      // 已被更新的扫描取代
         g_scanBusy = false;
         if (typeof done === "function") {
-            try { done(ok, count); } catch (e) { console.log("扫描结束回调出错：" + e); }
+            try { done(ok, count); } catch (e) { ftDebug("扫描结束回调出错：" + e); }
         }
         // 异步执行排队的操作，避免与 done 里的后续动作抢同一把锁
         if (g_scanQueue.length) {
@@ -2238,7 +2363,7 @@ function refurFontags(addmod, keepPage, done, retried, quiet) {
     }
 
     function fail(msg, err) {
-        console.log("[漫嵌] " + msg + (err ? "：" + err : ""));
+        ftDebug("[漫嵌] " + msg + (err ? "：" + err : ""));
         $(".load_screen").hide();
         showToast(msg, "error");
         finish(false, 0);
@@ -2260,7 +2385,7 @@ function refurFontags(addmod, keepPage, done, retried, quiet) {
     if (!scanRes || !scanRes.ok) {
         // 浏览器预览环境没有 Node：按空列表显示，不弹错误
         if (scanRes && scanRes.unsupported) {
-            console.log("[漫嵌] " + (scanRes.error || "预览环境无法读取 Fonts 文件夹"));
+            ftDebug("[漫嵌] " + (scanRes.error || "预览环境无法读取 Fonts 文件夹"));
             if (!addmod) fontages = new Fontages();
             injectFontFolderFaces([]);
             showfontages();
@@ -2274,6 +2399,7 @@ function refurFontags(addmod, keepPage, done, retried, quiet) {
     }
 
     var records = scanRes.fonts || [];
+    g_lastFontScanRecords = records;
     var scanFolder = scanRes.folder || folder;
     var uiApplied = false;
     function applyScanUI() {
@@ -2286,6 +2412,8 @@ function refurFontags(addmod, keepPage, done, retried, quiet) {
             var addedCount = 0;
             var prevFontages = fontages;
             fontages = applyScannedFonts(scanRes, addmod);
+            migrateFontTagsToV2IfNeeded();
+            autoTagLangVendorOnce(records);
             addedCount = fontages.length;
 
             if (quiet && applyFontsFolderDelta(prevFontages, fontages)) {
@@ -2312,12 +2440,10 @@ function refurFontags(addmod, keepPage, done, retried, quiet) {
                 showToast(addedCount
                     ? ("已找到 " + addedCount + " 个字体")
                     : "Fonts 文件夹没有新字体");
-            } else if (!records.length) {
-                showToast("字体库为空：把字体文件拖进面板或 Fonts 文件夹", "warn");
             }
             finish(true, fontages.length);
         } catch (err) {
-            console.log("[漫嵌] 处理 Fonts 字体列表时出错：" + err);
+            ftDebug("[漫嵌] 处理 Fonts 字体列表时出错：" + err);
             $(".load_screen").hide();
             showToast("处理字体列表时出错，请重试", "error");
             finish(false, 0);
@@ -2334,12 +2460,12 @@ function refurFontags(addmod, keepPage, done, retried, quiet) {
                 var instErr = "";
                 if (instRes.error) {
                     instErr = String(instRes.error);
-                    console.log("[漫嵌] 自动安装字体提示：" + instErr);
+                    ftDebug("[漫嵌] 自动安装字体提示：" + instErr);
                 } else {
                     var firstFail = instRes.failed[0];
                     var failLabel = (firstFail && (firstFail.file || firstFail)) || "";
                     instErr = "部分字体安装失败：" + failLabel + (instRes.failed.length > 1 ? (" 等 " + instRes.failed.length + " 个") : "");
-                    console.log("[漫嵌] 部分字体自动安装失败：" + JSON.stringify(instRes.failed));
+                    ftDebug("[漫嵌] 部分字体自动安装失败：" + JSON.stringify(instRes.failed));
                 }
                 // 安装失败的字体不计入「系统已安装」名单（字体检测页的缺失 / 未收录判断用）
                 try {
@@ -2367,7 +2493,7 @@ function refurFontags(addmod, keepPage, done, retried, quiet) {
             }
         });
     } catch (eInst) {
-        console.log("[漫嵌] 自动安装字体出错：" + eInst);
+        ftDebug("[漫嵌] 自动安装字体出错：" + eInst);
     }
 }
 
@@ -2472,21 +2598,6 @@ function ftScheduleFontsFolderRescan(delay) {
     }, delay || 260);
 }
 
-function collectFontsPSMap() {
-    var map = Object.create(null);
-    (function walk(list) {
-        if (!list) return;
-        for (var i = 0; i < list.length; i++) {
-            var it = list[i];
-            if (!it) continue;
-            if (it._type === "group") { walk(it.fonts); continue; }
-            var ps = String(it.postScriptName || "").toLowerCase();
-            if (ps) map[ps] = it;
-        }
-    })(fontages.list);
-    return map;
-}
-
 function rescanFontsFolderFromWatcher() {
     // quiet=true：增量更新列表，不整表重绘、不自动滚动 / 折叠展开字体组，避免界面跳动
     // 后台监听只刷新界面，不再弹提示打扰用户
@@ -2567,7 +2678,7 @@ function showfontages() {
     try {
         getbooList();
     } catch (e) {
-        console.log("首次筛选失败：" + e);
+        ftDebug("首次筛选失败：" + e);
     }
     // 使用 requestAnimationFrame 替代长延迟 setTimeout，在下次重绘后执行
     requestAnimationFrame(function () {
@@ -2587,19 +2698,23 @@ function ftRenderLibEmptyTip() {
     var $list = $(".fontlist");
     if (!$list.length) return;
     $list.find(".lib-empty-tip").remove();
-    if (ftCountLibraryFonts() > 0) return;
+    var libEmpty = (ftCountLibraryFonts() === 0);
+    // 字体库为空（例如恢复默认后）：隐藏空的标签筛选栏，主界面只保留居中的安装引导
+    $("body").toggleClass("ft-lib-empty", libEmpty);
+    if (!libEmpty) return;
     var html = '<div class="empty_tip lib-empty-tip">' +
-        '<div class="lib-empty-title">Fonts 字体库为空</div>' +
-        '<div class="lib-empty-sub">可把字体文件拖入面板，或打开字体库安装字体；系统已安装的字体也需放入 Fonts 文件夹</div>' +
-        '<button type="button" class="lib-empty-btn">打开字体库设置</button>' +
-        '</div>';
+        '<div class="lib-empty-title">请先安装字体</div>' +
+        '<ol class="lib-empty-steps"><li><b>1</b><span>将字体拖入插件</span></li><li><b>2</b><span>打开文件夹，字体拖入自动扫描</span></li><li><b>3</b><span>导入备份恢复</span></li></ol>' +
+        '<div class="lib-empty-actions">' +
+        '<button type="button" class="lib-empty-btn lib-empty-import-font" title="打开 Fonts 字体文件夹，把字体文件拖进去即可自动安装"><span class="ft_ico ft_ico_open" aria-hidden="true"></span><span class="lib-empty-label">打开文件夹</span></button>' +
+        '<button type="button" class="lib-empty-btn lib-empty-import-backup" title="从备份 zip 导入设置与字体库"><span class="ft_ico ft_ico_import" aria-hidden="true"></span><span class="lib-empty-label">导入备份</span></button>' +
+        '</div></div>';
     $list.append(html);
 }
 
-$(document).on("click", ".lib-empty-btn", function (e) {
-    e.preventDefault();
-    ftOpenFontLibrarySettings(true);
-});
+// 空库引导：导入字体 = 打开 Fonts 文件夹（拖入字体自动安装）；导入备份 = 选择 zip 走恢复流程
+$(document).on("click", ".lib-empty-import-font", function (e) { e.preventDefault(); ftOpenFontsFolder(); });
+$(document).on("click", ".lib-empty-import-backup", function (e) { e.preventDefault(); if (typeof ftPickBackupZip === "function") ftPickBackupZip(); });
 
 function showOverHeightBut() {
     // 主界面被设置页/检测页盖住时，标签栏量不到真实高度（scrollHeight 恒为 0），
@@ -2628,7 +2743,7 @@ function showOverHeightBut() {
 }
 
 
-// 轻量级字体对象复制（替代 $.extend(true, {}, ...) 深拷贝，大幅提升 arrangeFontGroup 性能）
+// 轻量级字体对象复制（替代 $.extend(true, {}, ...) 深拷贝）
 function copyFont(f) {
     var out = {
         name: f.name,
@@ -2637,6 +2752,7 @@ function copyFont(f) {
         style: f.style,
         firstname: f.firstname,
         tags_lang: f.tags_lang ? f.tags_lang.slice() : [],
+        tags_vendor: f.tags_vendor ? f.tags_vendor.slice() : [],
         tags_com: f.tags_com ? f.tags_com.slice() : [],
         tags_type: f.tags_type ? f.tags_type.slice() : [],
         tags_weight: f.tags_weight ? f.tags_weight.slice() : [],
@@ -2657,39 +2773,6 @@ function copyFont(f) {
     return out;
 }
 
-
-// 把字体列表整理成「同字族 = 一个字体组」，不再要求同字族的字体在列表里相邻
-// （各种字形分散在 ttc 的不同子字体里，顺序上经常是交错的）
-function arrangeFontGroup(fonts) {
-    var result = new Fontages();
-    var order = [];      // 字族首次出现的顺序
-    var buckets = {};
-
-    // length 是「字体总数」，list 是「顶层条目数」，含组时二者不等，必须按 list 遍历
-    for (var i = 0; i < fonts.list.length; i++) {
-        var f = fonts.list[i];
-        if (!f) continue;
-        var key = f.family || f.name || "";
-        if (!buckets[key]) { buckets[key] = []; order.push(key); }
-        buckets[key].push(f);
-    }
-
-    for (var k = 0; k < order.length; k++) {
-        var gname = order[k];
-        var items = buckets[gname];
-        if (items.length >= 2) {
-            var group = { groupName: gname, fonts: [], _type: "group" };
-            for (var j = 0; j < items.length; j++) group.fonts.push(copyFont(items[j]));
-            result.list.push(group);
-            result.length += items.length;
-        }
-        else {
-            result.list.push(copyFont(items[0]));
-            result.length++;
-        }
-    }
-    return result;
-}
 
 
 // ========== 无损 DOM 重排 ==========
@@ -3018,7 +3101,7 @@ function ftImportDroppedFontFiles(fileList, options) {
         try {
             res = FontFolder.importFontFiles(folder, items);
         } catch (eImp) {
-            console.log("[漫嵌] 导入字体失败：" + eImp);
+            ftDebug("[漫嵌] 导入字体失败：" + eImp);
             res = { ok: false, imported: [], skipped: [], failed: [{ name: "", error: String(eImp) }], error: String(eImp) };
         }
         if (!res || res.error) {
@@ -3105,8 +3188,6 @@ $(document).on("drop.ftFontDrop", function (e) {
 });
 
 // ========== 设置页「字体库」卡片 ==========
-var g_fontLibFlashTimer = null;
-
 // 统计 Fonts 字体库里的字体数量（按字体条目算，不是文件夹数量）
 function ftCountLibraryFonts() {
     var count = 0;
@@ -3132,27 +3213,6 @@ function updateFontLibCardInfo() {
     var count = ftCountLibraryFonts();
     $("#font_lib_count").text(count + " 个字体");
     $card.toggleClass("is-empty", count === 0);
-}
-
-function ftOpenFontLibrarySettings(flash) {
-    if (typeof ocrGenerateFontMenuOpen === "function") ocrGenerateFontMenuOpen(false);
-    if (typeof showAppPage === "function") showAppPage("settings", true);
-    setTimeout(function () {
-        var el = document.getElementById("font_lib_card");
-        if (!el) return;
-        try { if (el.scrollIntoView) el.scrollIntoView({ block: "center" }); } catch (eSc) { }
-        if (flash) {
-            $(el).removeClass("ft_flash");
-            // 强制重排以便连续触发闪烁动画
-            try { void el.offsetWidth; } catch (eRef) { }
-            $(el).addClass("ft_flash");
-            if (g_fontLibFlashTimer) clearTimeout(g_fontLibFlashTimer);
-            g_fontLibFlashTimer = setTimeout(function () {
-                g_fontLibFlashTimer = null;
-                $(el).removeClass("ft_flash");
-            }, 1700);
-        }
-    }, 40);
 }
 
 // 通过系统资源管理器打开 Fonts 文件夹（方便用户直接把字体文件拖/放进去）
@@ -3217,12 +3277,6 @@ $(document).on("click", "#font_lib_uninstall_btn", function (e) {
     ftUninstallMissingFonts();
 });
 
-$(document).on("click", ".fc_lib_manage", function (e) {
-    e.preventDefault();
-    e.stopPropagation();
-    ftOpenFontLibrarySettings(true);
-});
-
 // 字体列表交互事件统一委托到 document，只绑定一次：
 // 以前每次重绘都给上千个字体项逐个绑定 click/mousedown/contextmenu/drag 等事件（上万次绑定），
 // 既拖慢整表重绘/搜索，又在重绘时反复创建销毁大量闭包。委托后列表重绘不再重复绑定任何项级事件。
@@ -3237,6 +3291,17 @@ function ftBindFontListDelegates() {
             $(".ft_info_menu").remove();
             $(".fontitem .info_pick.open").removeClass("open");
         }
+    });
+    // 点击面板外（Photoshop 画布 / 其它程序）导致面板失焦或隐藏时，同样收起下拉菜单并清除按钮激活态
+    $(window).off("blur.ftinfomenu").on("blur.ftinfomenu", function () {
+        if (!$(".ft_info_menu").length) return;
+        $(".ft_info_menu").remove();
+        $(".fontitem .info_pick.open").removeClass("open");
+    });
+    $(document).off("visibilitychange.ftinfomenu").on("visibilitychange.ftinfomenu", function () {
+        if (!document.hidden || !$(".ft_info_menu").length) return;
+        $(".ft_info_menu").remove();
+        $(".fontitem .info_pick.open").removeClass("open");
     });
     $(document).on("click.ftlistinfo", ".fontlist .act_info, .fontlist_search .act_info", act_info);
 
@@ -3747,7 +3812,7 @@ function openFolderWithDefaultManager(path, selectFile) {
                 windowsVerbatimArguments: true
             });
             c.on("error", function (eSel) {
-                console.log("[漫嵌] explorer /select 启动失败，改为打开文件夹：" + eSel);
+                ftDebug("[漫嵌] explorer /select 启动失败，改为打开文件夹：" + eSel);
                 try {
                     var fb = openDirDefault(parentDir(filePath));
                     if (fb && typeof fb.unref === "function") fb.unref();
@@ -3807,7 +3872,7 @@ function openFolderWithDefaultManager(path, selectFile) {
                 // 第三方管理器启动失败时回退到系统资源管理器 / cmd start
                 (function (isSel, tgt) {
                     child.on("error", function (eMgr) {
-                        console.log("[漫嵌] 默认文件管理器启动失败，回退到系统资源管理器：" + eMgr);
+                        ftDebug("[漫嵌] 默认文件管理器启动失败，回退到系统资源管理器：" + eMgr);
                         try {
                             var fb = (isSel && (isFile || isDir)) ? spawnExplorerSelect(tgt) : openDirDefault(isSel ? parentDir(tgt) : tgt);
                             if (fb && typeof fb.unref === "function") fb.unref();
@@ -3833,12 +3898,12 @@ function openFolderWithDefaultManager(path, selectFile) {
         }
         if (!child) return false;
         child.on("error", function (e) {
-            console.log("[漫嵌] 打开文件夹失败：" + e);
+            ftDebug("[漫嵌] 打开文件夹失败：" + e);
         });
         if (typeof child.unref === "function") child.unref();
         return true;
     } catch (e) {
-        console.log("[漫嵌] 打开文件夹出错：" + e);
+        ftDebug("[漫嵌] 打开文件夹出错：" + e);
         return false;
     }
 }
@@ -3866,39 +3931,35 @@ function locateFontInFontsFolder(font) {
     return true;
 }
 
-// ========== 字体详细信息浮层：功能标签 / 字体组 / 收藏 可交互 ==========
-// 功能 = 功能标签大类（id=la），字段 tags_lang；一个字体一个功能（数组里通常只有 1 个标签）
+// ========== 字体详细信息浮层：标签大类 / 字体组 / 收藏 可交互 ==========
+// 保留旧函数名兼容；现在默认第一个大类是「语言」
 function ftFuncTagInfo() {
     ensureTagGroups();
     var g = tagGroupById("la");
-    if (!g) g = { id: "la", name: "功能", field: "tags_lang", tags: [], order: [] };
-    return { group: g, field: g.field || "tags_lang", name: g.name || "功能" };
+    if (!g) g = { id: "la", name: "语言", field: "tags_lang", tags: [], order: [] };
+    return { group: g, field: g.field || "tags_lang", name: g.name || "语言" };
 }
 
-// 功能大类里可选的标签（按 order 排序；忽略内部占位「无」）
-function ftFuncTagsOrdered(funcInfo) {
-    var g = (funcInfo && funcInfo.group) ? funcInfo.group : null;
-    if (!g) return [];
-    var src = (g.tags || []).slice();
-    var order = g.order || [];
-    function ordOf(t) { var i = order.indexOf(t); return i === -1 ? 9999 : i; }
-    var out = [];
-    for (var i = 0; i < src.length; i++) {
-        var t = src[i];
-        if (!t || t === "无" || out.indexOf(t) !== -1) continue;
-        out.push(t);
-    }
-    out.sort(function (a, b) { return ordOf(a) - ordOf(b); });
-    return out;
-}
-
-// 字体身上实际的功能标签（去掉空值和「无」）
+// 字体身上实际的大类标签（去掉空值和「无」）
 function ftFontFuncTags(font, field) {
     var out = [];
     var arr = (font && font[field]) ? font[field] : [];
     for (var i = 0; i < arr.length; i++) {
         var t = arr[i];
         if (t && t !== "无" && out.indexOf(t) === -1) out.push(t);
+    }
+    return out;
+}
+
+// 字体组在某大类下的标签：汇总组内字体出现过的所有标签
+function ftGroupTagsValues(groupFonts, field) {
+    var out = [];
+    var list = groupFonts || [];
+    for (var i = 0; i < list.length; i++) {
+        var ts = ftFontFuncTags(list[i], field);
+        for (var j = 0; j < ts.length; j++) {
+            if (out.indexOf(ts[j]) === -1) out.push(ts[j]);
+        }
     }
     return out;
 }
@@ -3929,19 +3990,6 @@ function ftEligibleGroupNames(func, field) {
         names.push(it.groupName || "");
     }
     return names;
-}
-
-// 收藏状态（字体看自身；字体组看整组）
-function ftInfoFavState(font, groupFonts, isGroup) {
-    if (isGroup && groupFonts && groupFonts.length) {
-        var favCount = 0;
-        for (var i = 0; i < groupFonts.length; i++) if (groupFonts[i].tags_favorite) favCount++;
-        if (favCount === groupFonts.length) return { cls: "faved", icon: "fa-star", text: "已收藏（整组 " + favCount + " 个字体）" };
-        if (favCount > 0) return { cls: "partial", icon: "fa-star-half-o", text: "部分收藏（" + favCount + " / " + groupFonts.length + "）" };
-        return { cls: "unfaved", icon: "fa-star-o", text: "未收藏（整组 0 / " + groupFonts.length + "）" };
-    }
-    if (font && font.tags_favorite) return { cls: "faved", icon: "fa-star", text: "已收藏" };
-    return { cls: "unfaved", icon: "fa-star-o", text: "未收藏" };
 }
 
 // 把字体移出所在字体组（放回顶层、紧跟原组后面）；整组被移空时顺带移除空组。返回被移空的组名数组。
@@ -4018,6 +4066,105 @@ function ftAfterGroupChange(emptied) {
         }
     }
     nowSave();
+}
+
+// ---------- 字体拖入字体组后的标签冲突处理 ----------
+
+// 找到字体当前所在的字体组对象（不在组内返回 null）
+function ftGroupOfFont(font) {
+    if (!font) return null;
+    for (var i = 0; i < fontages.list.length; i++) {
+        var it = fontages.list[i];
+        if (!it || it._type !== "group") continue;
+        var arr = it.fonts || [];
+        for (var j = 0; j < arr.length; j++) {
+            if (arr[j] === font) return it;
+        }
+    }
+    return null;
+}
+
+// 组内每个大类的主要标签（取组内现有成员出现最多的标签；组内该大类没有标签则不出现在结果里）
+function ftGroupTagSnapshot(groupFonts) {
+    ensureTagGroups();
+    var groups = g_settings.tagGroups || [];
+    var snap = {};
+    for (var gi = 0; gi < groups.length; gi++) {
+        var field = groups[gi].field;
+        var counts = {}, best = "", bestN = 0;
+        for (var fi = 0; fi < groupFonts.length; fi++) {
+            var vals = ftFontFuncTags(groupFonts[fi], field);
+            for (var vi = 0; vi < vals.length; vi++) {
+                var t = vals[vi];
+                counts[t] = (counts[t] || 0) + 1;
+                if (counts[t] > bestN) { bestN = counts[t]; best = t; }
+            }
+        }
+        if (best) snap[field] = best;
+    }
+    return snap;
+}
+
+// 把快照里的组标签写到字体上；返回是否有改动
+function ftApplyGroupTagsToFonts(fonts, snap) {
+    var changed = false;
+    if (!fonts || !snap) return changed;
+    for (var i = 0; i < fonts.length; i++) {
+        var f = fonts[i];
+        if (!f) continue;
+        for (var field in snap) {
+            if (!Object.prototype.hasOwnProperty.call(snap, field)) continue;
+            var cur = $.isArray(f[field]) ? f[field] : [];
+            if (cur.length === 1 && cur[0] === snap[field]) continue;
+            f[field] = [snap[field]];
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+function ftRefreshAfterGroupTagSync() {
+    try { nowSave(); } catch (e1) { }
+    try { tagFliter_barRefur(); } catch (e2) { }
+    try { reloadChooserBar(true); } catch (e3) { }
+    try { getbooList(); } catch (e4) { }
+}
+
+// 字体拖入字体组后的标签规则（自动处理，无需弹窗）：
+// - 字体组已有该大类标签：字体组原有标签不变，移入字体改为跟随组标签（组没有的大类保持字体自己的标签）
+// - 字体组没有该大类标签：不改字体标签，字体组自然继承移入字体的标签
+function ftHandleGroupTagConflicts(movedFonts) {
+    if (!movedFonts || !movedFonts.length) return;
+    ensureTagGroups();
+    var buckets = [];
+    for (var i = 0; i < movedFonts.length; i++) {
+        var f = movedFonts[i];
+        if (!f) continue;
+        var grp = ftGroupOfFont(f);
+        if (!grp) continue;
+        var bucket = null;
+        for (var bi = 0; bi < buckets.length; bi++) {
+            if (buckets[bi].group === grp) { bucket = buckets[bi]; break; }
+        }
+        if (!bucket) { bucket = { group: grp, fonts: [] }; buckets.push(bucket); }
+        bucket.fonts.push(f);
+    }
+    for (var bj = 0; bj < buckets.length; bj++) {
+        (function (bucket) {
+            var members = bucket.group.fonts || [];
+            var peers = [];
+            for (var m = 0; m < members.length; m++) {
+                if (bucket.fonts.indexOf(members[m]) === -1) peers.push(members[m]);
+            }
+            if (!peers.length) return;   // 空组 / 只有刚移入的字体：保留字体标签，组继承它
+            var snap = ftGroupTagSnapshot(peers);
+            var hasAny = false;
+            for (var k in snap) { if (Object.prototype.hasOwnProperty.call(snap, k)) { hasAny = true; break; } }
+            if (!hasAny) return;         // 组里所有大类都没有标签：保留字体标签，组继承它
+            // 只覆盖组已有标签的大类，组没有标签的大类保持字体原标签
+            if (ftApplyGroupTagsToFonts(bucket.fonts, snap)) ftRefreshAfterGroupTagSync();
+        })(buckets[bj]);
+    }
 }
 
 //U+3040–U+309F 平假名
@@ -4248,8 +4395,8 @@ function ensureCategoryBars() {
         }
         // 标题文字跟随大类名称（同时按文字宽度让出标签区的位置）
         setBarTitle($bar, g.name);
-        // 隐藏的大类整栏收起
-        $bar.toggleClass("hide", !!g.hiddenBar);
+        // 大类自己的显示开关：隐藏后整栏收起（数据仍保留，设置里可以重新打开）
+        $bar.toggleClass("hide", !(g.visible !== false && !g.hiddenBar));
     }
 
     // 删掉已经没有对应大类的栏
@@ -4272,8 +4419,6 @@ function ensureCategoryBars() {
     }
 }
 
-
-var cc = 0;
 
 // 每个大类当前的标签池（id → 标签数组）；pool_lang / pool_user 仍保留给旧代码用
 var g_pools = {};
@@ -4351,12 +4496,18 @@ function tagFliter_barRefur() {
 
 
 // 记录当前各标签的勾选状态（重建标签栏后用于恢复，避免筛选条件被重置）
+// 包括「全部」勾选框：单标签栏「只选该标签」与「全部」状态要能区分
 function captureBarStates() {
     var states = {};
-    $(".chooser_input:not(.input_all)").each(function () {
+    $(".chooser_input").each(function () {
         var barId = $(this).closest(".chosebar").attr("id");
+        if (!barId) return;
+        if (this.classList && this.classList.contains("input_all")) {
+            states[barId + "\u0001__all__"] = this.checked;
+            return;
+        }
         var tag = $(this).attr("data-tag");
-        if (barId && tag !== undefined) {
+        if (tag !== undefined) {
             states[barId + "\u0001" + tag] = this.checked;
         }
     });
@@ -4365,11 +4516,18 @@ function captureBarStates() {
 
 function applyBarStates(states) {
     if (!states) return;
-    $(".chooser_input:not(.input_all)").each(function () {
+    $(".chooser_input").each(function () {
         var barId = $(this).closest(".chosebar").attr("id");
-        var tag = $(this).attr("data-tag");
-        var key = barId + "\u0001" + tag;
-        if (tag !== undefined && states.hasOwnProperty(key)) {
+        if (!barId) return;
+        var key;
+        if (this.classList && this.classList.contains("input_all")) {
+            key = barId + "\u0001__all__";
+        } else {
+            var tag = $(this).attr("data-tag");
+            if (tag === undefined) return;
+            key = barId + "\u0001" + tag;
+        }
+        if (Object.prototype.hasOwnProperty.call(states, key)) {
             this.checked = states[key];
         }
     });
@@ -4393,31 +4551,53 @@ function chooserToHTML() {
     applyCategoryBarLimit();
 
     function chooserToHTML_bar(pool, bar, barName) {
-        $(bar).html("");
-        var o = { "bar": barName };
-        $(bar).append($("#tmpl_bar_item_all").tmpl(o));
-
+        var $bar = $(bar);
         // 按用户拖动过的顺序渲染
         var ordered = sortTagsByOrder(barName, pool);
+
+        // 现有 DOM 里的标签与目标一致时不重建（避免重置标签 / 刷新筛选时所有小标签闪一下）
+        var curTags = [];
+        $bar.children(".chooser_input:not(.input_all)").each(function () {
+            curTags.push(String($(this).attr("data-tag") || ""));
+        });
+        var same = $bar.children(".chooser_input.input_all").length === 1 && curTags.length === ordered.length;
+        if (same) {
+            for (var si = 0; si < ordered.length; si++) {
+                if (curTags[si] !== String(ordered[si])) { same = false; break; }
+            }
+        }
+        if (same) {
+            // 只同步「无」的隐藏状态与空栏提示，保留现有勾选状态和筛选高亮
+            if (barName != "fv") {
+                var noLabel0 = document.getElementById("ltag_" + barName + "_无");
+                if (noLabel0) noLabel0.classList.add("hide");
+            }
+            refreshBarEmptyHint(barName);
+            return;
+        }
+
+        $bar.html("");
+        var o = { "bar": barName };
+        $bar.append($("#tmpl_bar_item_all").tmpl(o));
         for (var i = 0; i < ordered.length; i++) {
             o = {
                 "name": ordered[i],
                 "bar": barName
             };
 
-            $(bar).append($("#tmpl_bar_item").tmpl(o));
+            $bar.append($("#tmpl_bar_item").tmpl(o));
         }
 
 
-        $(bar).children().filter(".chooser_input").each(function () {
+        $bar.children().filter(".chooser_input").each(function () {
             $(this)[0].checked = true;
         })
 
         if (pool.length == 1 && pool[0] == "无" && barName != "fv") {
-            $(bar).parent().addClass("bar-empty");
+            $bar.parent().removeClass("bar-empty");
         }
         else {
-            $(bar).parent().removeClass("bar-empty");
+            $bar.parent().removeClass("bar-empty");
         }
 
         // 「无」只是内部占位，不在界面上出现
@@ -4427,7 +4607,7 @@ function chooserToHTML() {
         }
         refreshBarEmptyHint(barName);
         // 重建后所有标签默认勾选，先清掉「筛选中」状态
-        $(bar).parent().removeClass("bar-filtering");
+        $bar.parent().removeClass("bar-filtering");
 
     }
 
@@ -4452,7 +4632,9 @@ function chooserToHTML() {
         var inputEl = document.getElementById($(this).attr("for"));
         if (!inputEl) return false;
         var $input = $(inputEl);
-        var $siblings = $(this).parent().children().filter(".chooser_input:not(.input_all)");
+        var $bar = $(this).parent();
+        var $siblings = $bar.children().filter(".chooser_input:not(.input_all)");
+        var $allInputs = $bar.children().filter(".input_all");
         // 「无」是界面上隐藏的内部占位，判断「是否还有选中的标签」时不算它
         var $visSiblings = $siblings.filter(function () {
             return $(this).attr("data-tag") !== "无";
@@ -4465,6 +4647,7 @@ function chooserToHTML() {
                 $siblings.each(function () {
                     $(this).get(0).checked = true;
                 });
+                $allInputs.each(function () { this.checked = true; });
                 getbooList();
             } else {
                 if ($input.get(0).checked) {
@@ -4474,6 +4657,7 @@ function chooserToHTML() {
                         $siblings.each(function () {
                             $(this).get(0).checked = true;
                         });
+                        $allInputs.each(function () { this.checked = true; });
                     }
                 } else {
                     $input.get(0).checked = true;
@@ -4484,12 +4668,15 @@ function chooserToHTML() {
         }
 
         if (e.which == 1 && e.shiftKey == false) {
-            // 点一下标签 = 只显示这一个标签的字体
+            // 点一下标签 = 只显示这一个标签的字体；标签排序只在筛选栏设置里的标签分类中拖动
             var soloTap = function () {
                 $siblings.each(function () {
                     $(this).get(0).checked = false;
                 });
                 $input.get(0).checked = true;
+                // 单标签栏「只选这个标签」与「全部」UI 上容易一样：必须把「全部」取消勾选，
+                // 否则筛选状态会被当成「全部」导致点这一下没反应
+                $allInputs.each(function () { this.checked = false; });
                 getbooList();
             };
 
@@ -4499,7 +4686,7 @@ function chooserToHTML() {
                 $siblings.each(function () {
                     if (!$(this).get(0).checked) { allChecked = false; return false; }
                 });
-                if (!allChecked) {
+                if (!allChecked || !$input.get(0).checked) {
                     $siblings.each(function () {
                         $(this).get(0).checked = true;
                     });
@@ -4510,44 +4697,7 @@ function chooserToHTML() {
                 return false;
             }
 
-            if (!tagOrderOfBar(barNameOfBarEl(this.parentNode))) {
-                // 不支持排序的栏（收藏）：直接独显
-                soloTap();
-                return false;
-            }
-
-            // 普通标签左键：先挂起，松手时若没拖动才筛选；拖动则调整顺序
-            var labelEl = this;
-            var barEl = this.parentNode;
-            dragSortBegin({
-                item: labelEl,
-                container: barEl,
-                itemsFn: function () {
-                    return $(barEl).children("label.chooser").get();
-                },
-                onTap: soloTap,
-                onCommit: function (target, before) {
-                    // 保持「input 紧跟 label」的相邻关系，否则 :checked+label 配色会失效
-                    var targetInput = document.getElementById(target.getAttribute("for"));
-                    if (!targetInput) return;
-                    if (before) $(targetInput).before(inputEl, labelEl);
-                    else $(target).after(inputEl, labelEl);
-
-                    var barName = barNameOfBarEl(barEl);
-                    var order = barName ? tagOrderOfBar(barName) : null;
-                    if (!order) return;
-                    var names = [];
-                    $(barEl).children("input.chooser_input:not(.input_all)").each(function () {
-                        var t = $(this).attr("data-tag");
-                        // 「无」是内部占位标签，不写进顺序表
-                        if (t && t !== "无") names.push(t);
-                    });
-                    order.length = 0;
-                    for (var i = 0; i < names.length; i++) order.push(names[i]);
-                    saveSettings();
-                    renderTagManage();
-                }
-            }, e);
+            soloTap();
             return false;
         }
         if (e.which == 3) {
@@ -4557,6 +4707,8 @@ function chooserToHTML() {
                 $siblings.each(function () {
                     $(this).get(0).checked = true;
                 });
+                $input.get(0).checked = true;
+                $allInputs.each(function () { this.checked = true; });
                 getbooList();
             } else {
                 // 右键普通标签 → 多选切换
@@ -4567,6 +4719,7 @@ function chooserToHTML() {
                         $siblings.each(function () {
                             $(this).get(0).checked = true;
                         });
+                        $allInputs.each(function () { this.checked = true; });
                     }
                 } else {
                     // 当前未选中 → 加入多选
@@ -4603,7 +4756,7 @@ $(window).off("blur.pickclear").on("blur.pickclear", function () {
 // 结果「新建字体组」永远只能建出空组。
 var FT_SELECTION_KEEP = [
     ".fontitem", ".fc_layer", ".fc_chip", ".fc_lf", ".fc_act", ".opbar", ".info_box",
-    ".fc_menu", ".editmod", ".fc_clipbar",
+    ".fc_menu", ".editmod", ".fc_clipbar", ".fc_tools", ".fc_rep_mask",
     ".tm_chip", ".tm_group", ".chooser", ".chooser_all", ".chooser_input",
     ".newgroup_buttom", ".act_buttom", ".spead_buttom",
     ".gn_rename", ".tm_rename", ".tm_cat_rename",
@@ -4867,9 +5020,6 @@ function arryUnique(arry) {
 //---------------------Fliter - UI-----------------------------
 
 var booList_lang = {};
-var booList_com = {};
-var booList_type = {};
-var booList_weight = {};
 var booList_user = {};
 var booList_fav = {};
 // 每个大类各自的勾选状态：{ la: {...}, us: {...}, c1: {...} }
@@ -4978,7 +5128,10 @@ function getbooListCore() {
     // 用原生 DOM 遍历，避免每次筛选都为每个复选框创建 jQuery 包装对象。
     var choseBars = document.querySelectorAll(".chosebar");
     for (var cbi = 0; cbi < choseBars.length; cbi++) {
-        var allChecked = true;
+        // 「无」只有在「全部」状态下才算选中；只选唯一一个可见标签时（「全部」已取消）不能把「无」带回来，
+        // 否则单标签栏点标签和点「全部」没区别，等于点不动
+        var allInp = choseBars[cbi].querySelector(".input_all");
+        var allChecked = !allInp || allInp.checked;
         var noneInputs = [];
         var cInputs = choseBars[cbi].querySelectorAll(".chooser_input");
         for (var cii = 0; cii < cInputs.length; cii++) {
@@ -5013,14 +5166,16 @@ function getbooListCore() {
         var allInputs = document.querySelectorAll(".input_all");
         for (var ai = 0; ai < allInputs.length; ai++) {
             var allEl = allInputs[ai];
-            var bool = true;
+            // 「全部」一旦被取消（例如点选单个标签做筛选）不能因为可见标签恰好全勾选就被自动勾回来：
+            // 单标签栏里「只选这个标签」与「全部」否则无法区分
+            var bool = !!allEl.checked;
             var parent = allEl.parentNode;
-            if (parent) {
+            if (parent && bool) {
                 var sibs = parent.children;
                 for (var si = 0; si < sibs.length; si++) {
                     var sib = sibs[si];
                     if (sib === allEl || !sib.classList || !sib.classList.contains("chooser_input")) continue;
-                    if (!sib.checked) bool = false;
+                    if (!sib.checked) { bool = false; break; }
                 }
             }
             allEl.checked = bool;
@@ -5229,6 +5384,7 @@ function refurDisplay() {
     var hiddenMap = buildHiddenTagFieldMap();
     for (var gi = 0; gi < g_settings.tagGroups.length; gi++) {
         var g = g_settings.tagGroups[gi];
+        if (g.visible === false || g.hiddenBar) continue;   // 隐藏的大类不参与筛选
         dealFontDisplay(fontages.list, g.field, g_barChecked[g.id] || {}, hiddenMap[g.field]);
     }
 
@@ -5338,7 +5494,7 @@ function refurDisplay() {
                 booList[list[i]] = -1;
             }
         }
-        //console.log(b);
+        //ftDebug(b);
         return b;
 
     }
@@ -5384,69 +5540,8 @@ function refurDisplay() {
 
 }
 
-function hideUnusedBar() {
-    ensureTagGroups();
-    for (var gi = 0; gi < g_settings.tagGroups.length; gi++) {
-        var g = g_settings.tagGroups[gi];
-        if (g.id === "la") continue;   // 语言标签全部常显
-        _hideUnusedBar_0(g_barChecked[g.id] || {}, g.id, g);
-    }
+// hideUnusedBar / refreshBarEmptyHint 已移到 tags.js
 
-    function _hideUnusedBar_0(booList, barName, group) {
-        var manual = group ? group.tags : [];
-        for (var i in booList) {
-            var label = getTagLabel(barName, i);
-            if (!label) continue;
-            // 「无」只是内部占位，不在界面上出现
-            if (i === "无") {
-                label.classList.add("hide");
-                continue;
-            }
-            // 手动添加的标签始终显示，方便把字体移进去
-            if (manual.indexOf(i) !== -1) {
-                label.classList.remove("hide");
-                continue;
-            }
-            if (booList[i] == 0 || booList[i] == 1 || booList[i] === false) {
-                label.classList.add("hide");
-            }
-            else if (booList[i] != undefined) {
-                label.classList.remove("hide");
-            }
-        }
-    }
-
-    for (var hi = 0; hi < g_settings.tagGroups.length; hi++) {
-        refreshBarEmptyHint(g_settings.tagGroups[hi].id);
-    }
-}
-
-// 某一栏没有任何可见标签时给个空状态提示，避免出现一条空白栏
-// （收藏栏保留提示；语言 / 自定义 / 用户新建的大类只显示「全部」，不再加说明文字）
-function refreshBarEmptyHint(barName) {
-    var el = document.getElementById(barName === "fv" ? "bar_fav" : categoryBarId(barName));
-    if (!el) return;
-    var bottom = el.querySelector(".bottom_bar");
-    if (!bottom) return;
-
-    var shown = 0;
-    var labels = bottom.querySelectorAll("label.chooser");
-    for (var i = 0; i < labels.length; i++) {
-        if (!labels[i].classList.contains("hide")) shown++;
-    }
-
-    var hint = bottom.querySelector(".bar_hint");
-    if (shown > 0 || barName !== "fv") {
-        if (hint) hint.parentNode.removeChild(hint);
-        return;
-    }
-    if (!hint) {
-        hint = document.createElement("span");
-        hint.className = "bar_hint";
-        hint.textContent = "暂无收藏";
-        bottom.appendChild(hint);
-    }
-}
 //---------------------SAVE--------------
 
 
@@ -5508,7 +5603,7 @@ function saveFontages(fileName) {
         g_lastFontagesJson = data;
     }
     catch (e) {
-        console.log("保存字体列表失败：" + e);
+        ftDebug("保存字体列表失败：" + e);
         showToast("保存字体列表失败：" + e, "error");
     }
 }
@@ -5521,7 +5616,7 @@ function loadFontages(fileName, silent) {
         result = window.cep.fs.readFile(fileName);
     }
     catch (e) {
-        console.log("读取字体列表失败：" + e);
+        ftDebug("读取字体列表失败：" + e);
         if (!silent) showToast("读取字体列表失败：" + e, "error");
         return false;
     }
@@ -5576,35 +5671,34 @@ function loadFontages(fileName, silent) {
 }
 
 function _migrateFontData(list) {
-    var tagDims = ["tags_lang", "tags_com", "tags_type", "tags_weight", "tags_user", "tags_other"];
+    var tagDims = ["tags_lang", "tags_vendor", "tags_com", "tags_type", "tags_weight", "tags_user", "tags_other"];
     // 大类字段只取一次（原来每个字体都调 ensureTagGroups，字体多时很浪费）
     var grps = (typeof ensureTagGroups === "function") ? ensureTagGroups() : [];
     var customFields = [];
     for (var cg = 0; cg < grps.length; cg++) customFields.push(grps[cg].field);
+    // 每个大类只能有一个标签：旧数据里同大类存了多个（如「字体管家、文渊」）时只保留第一个有效值
+    function oneTag(arr) {
+        if (!$.isArray(arr)) return [];
+        for (var k = 0; k < arr.length; k++) {
+            if (arr[k] && arr[k] !== "无") return [arr[k]];
+        }
+        return [];
+    }
 
     for (var i = 0; i < list.length; i++) {
         if (list[i]._type === "font") {
-            // 保留已有详细标签 / 收藏数据（只去掉占位用的「无」）
-            var langArr = list[i].tags_lang;
-            if ($.isArray(langArr)) {
-                var cleanedLang = [];
-                for (var lt = 0; lt < langArr.length; lt++) {
-                    if (langArr[lt] && langArr[lt] !== "无") cleanedLang.push(langArr[lt]);
-                }
-                list[i].tags_lang = cleanedLang;
-            } else {
-                list[i].tags_lang = [];
-            }
-            var allTagFields = ["tags_com", "tags_type", "tags_weight", "tags_user", "tags_other"];
+            // 保留已有标签 / 收藏数据（只去掉占位用的「无」，同大类多标签收敛为一个）
+            list[i].tags_lang = oneTag(list[i].tags_lang);
+            var allTagFields = ["tags_vendor", "tags_com", "tags_type", "tags_weight", "tags_user", "tags_other"];
             for (var tf = 0; tf < allTagFields.length; tf++) {
-                if (!$.isArray(list[i][allTagFields[tf]])) list[i][allTagFields[tf]] = [];
+                list[i][allTagFields[tf]] = oneTag(list[i][allTagFields[tf]]);
+            }
+            for (var cf = 0; cf < customFields.length; cf++) {
+                list[i][customFields[cf]] = oneTag(list[i][customFields[cf]]);
             }
 
             if (list[i].tags_favorite === undefined) {
                 list[i].tags_favorite = false;
-            }
-            for (var cf = 0; cf < customFields.length; cf++) {
-                if (!$.isArray(list[i][customFields[cf]])) list[i][customFields[cf]] = [];
             }
         } else if (list[i]._type === "group") {
             _migrateFontData(list[i].fonts);
@@ -5630,7 +5724,7 @@ function nowSaveNow() {
             syncFontsFolderStructure();
         }
     } catch (eMetaSync) {
-        console.log("[漫嵌] 写入字体详细信息失败：" + eMetaSync);
+        ftDebug("[漫嵌] 写入字体详细信息失败：" + eMetaSync);
     }
 }
 
@@ -5660,6 +5754,47 @@ function normalizeBarCheckedStates() {
     });
 }
 
+// 重置标签后：如果某个大类栏当前的筛选组合已经匹配不到任何字体
+// （例如当前单选的小标签下只有刚被重置的这个字体 / 字体组），直接把该栏切回「全部」
+function ftResetEmptyFilterBarsToAll() {
+    ensureTagGroups();
+    var groups = g_settings.tagGroups || [];
+    for (var gi = 0; gi < groups.length; gi++) {
+        var g = groups[gi];
+        if (!g || !g.field) continue;
+        var $bottom = $("#" + categoryBarId(g.id) + " > .bottom_bar");
+        if (!$bottom.length) continue;
+        var $all = $bottom.children(".input_all");
+        if ($all.length && $all.get(0).checked) continue;
+        var checked = {};
+        var anyChecked = false;
+        $bottom.children(".chooser_input:not(.input_all)").each(function () {
+            if (this.checked) {
+                checked[String($(this).attr("data-tag") || "")] = true;
+                anyChecked = true;
+            }
+        });
+        if (!anyChecked) continue;
+        var hit = false;
+        (function walk(list) {
+            for (var i = 0; i < list.length && !hit; i++) {
+                var it = list[i];
+                if (!it) continue;
+                if (it._type === "group") { walk(it.fonts || []); continue; }
+                if (it._type !== "font") continue;
+                var tags = effectiveTags(it[g.field]);
+                for (var t = 0; t < tags.length; t++) {
+                    if (checked[tags[t]]) { hit = true; break; }
+                }
+            }
+        })(fontages.list);
+        if (!hit) {
+            // 切回「全部」：所有标签与「全部」勾选框一起勾选
+            $bottom.children(".chooser_input").each(function () { this.checked = true; });
+        }
+    }
+}
+
 function reloadChooserBar(preserve) {
     var states = preserve ? captureBarStates() : null;
     tagFliter_barRefur();
@@ -5669,10 +5804,8 @@ function reloadChooserBar(preserve) {
         normalizeBarCheckedStates();
     }
     getbooList();
-    setTimeout(function () {
-        showOverHeightBut();
-        refWindowSize()
-    }, 100);
+    // 合并进统一的布局刷新帧调度，避免额外 100ms 定时器造成延迟重排 / 轻微跳动
+    scheduleLayoutRefresh();
 }
 
 
@@ -6069,7 +6202,7 @@ try {
     syncTagMoreControls();
     fillOcrGenerateFontPicker();
 } catch (e) {
-    console.log("初始化标签大类失败：" + e);
+    ftDebug("初始化标签大类失败：" + e);
 }
 
 //-------选中字体操作--------------------------------
@@ -6169,11 +6302,11 @@ function showAppPage(which, force) {
     if (cur !== which) {
         g_pageSwitchAt = now;
         g_pageSwitchTo = which;
-        // 进入 / 离开字体检测页时重置全选状态（离开时会还原独显）
-        if (cur === "fontcheck" || which === "fontcheck") fcResetSelectionState();
+        // 进入字体检测页时重置上一次的全选状态；离开时由 fcRestoreLayers 还原独显与原来的选中
+        if (which === "fontcheck" && cur !== "fontcheck" && typeof fcResetSelectionState === "function") fcResetSelectionState();
         // 切页时隐藏全局底部提示卡片，避免切页后残留
         ftHideNoticeNow();
-        // 离开字体检测页时：还原独显 + 清掉 Photoshop 里选中的文字图层
+        // 离开字体检测页时：还原独显 + 恢复 Photoshop 原来选中的图层
         if (which !== "fontcheck" && typeof fcRestoreLayers === "function") fcRestoreLayers();
         $(".page1, .page2, .page3, .page4, .page5, .page6, .page7, .page8").hide();
         if (which === "settings") $(".page3").show();
@@ -6190,6 +6323,8 @@ function showAppPage(which, force) {
 
     if (which === "filtersettings") {
         if (typeof applyFilterDisplayOptions === "function") applyFilterDisplayOptions();
+        // 进入筛选栏设置页时刷新标签分类列表（有签名缓存，内容没变不会重建 DOM）
+        if (typeof renderTagManage === "function") renderTagManage();
     }
     if (which === "ocrsettings") {
         if (typeof fillOcrGenerateFontPicker === "function") fillOcrGenerateFontPicker();
@@ -6925,14 +7060,6 @@ function setGroupExpanded(groupName, expanded) {
     var chk = document.getElementById("cgroup" + gid.replace("group", ""));
     if (chk) chk.checked = !expanded;
     g_groupStates[groupName] = !expanded;
-}
-
-// 折叠所有字体组（定位字体前调用，随后只展开定位到的组）
-function collapseAllGroups() {
-    $(".groupItem").each(function () {
-        var gname = $(this).attr("font_group_name");
-        if (gname) setGroupExpanded(gname, false);
-    });
 }
 
 

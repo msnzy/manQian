@@ -1,8 +1,10 @@
 # 大体积运行时 / 模型权重由 Release 资源包提供
 Extension/runtime/
-Extension/repair/lama-manga.safetensors
-Extension/ocr/models/*/model.safetensors
-Extension/ocr/yuzumarker-fontdetection/model.safetensors
+Extension/model/repair/lama-manga.safetensors
+Extension/model/text-detection/*.safetensors
+Extension/model/ocr/models/*/model.safetensors
+Extension/model/ocr/yuzumarker-fontdetection/model.safetensors
+Extension/model/ocr/yuzumarker-fontdetection/demo_fonts/
 
 # 本地运行数据
 data/

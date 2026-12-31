@@ -35,7 +35,7 @@ var FONTS_ROOT = path.join(ROOT, "Fonts");
 var APPDATA = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
 var DEFAULT_DEST = path.join(APPDATA, "Adobe", "CEP", "extensions", "漫嵌", "Extension");
 
-var MANAGED_DIRS = ["css", "js", "jsx", "ocr", "repair", "font", "icon", "CSXS", "tools", "node_modules"];
+var MANAGED_DIRS = ["css", "js", "jsx", "model", "font", "icon", "CSXS", "tools", "node_modules"];
 var MANAGED_FILES = ["index.html", "preview.html", "mimetype", "package.json"];
 var IGNORE_NAMES = { ".DS_Store": 1, "Thumbs.db": 1, ".hotreload": 1, ".hotreload-dev": 1, "deploy.log": 1, "hot-update.pid": 1, "__pycache__": 1 };
 var IGNORE_DIRS = { dev: 1, ".git": 1, "__pycache__": 1, dist: 1, tests: 1, Fonts: 1 };
