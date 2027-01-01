@@ -1432,6 +1432,8 @@ class ProjectLayoutAndPinyinTest(unittest.TestCase):
         self.assertIn("translateY(-50%)", empty_tip_css)
         self.assertIn("打开文件夹，字体拖入自动扫描", main_src)
         self.assertIn("lib-empty-steps", main_src)
+        self.assertIn('tipEl.textContent = "无匹配字体，点「全部」重置";', main_src)
+        self.assertNotIn("当前筛选条件下没有字体", main_src)
         # 跳转字体库只在标题文字块高亮，不再给整个字体库卡片加边框亮光
         self.assertIn(".fontlib_card.ft_flash .fontlib_head_text", css_src)
         self.assertNotIn("ftFontLibFlash", css_src)

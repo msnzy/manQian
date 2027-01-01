@@ -5354,7 +5354,7 @@ function refurDisplay() {
                 if (tipBox) {
                     var tipEl = document.createElement("div");
                     tipEl.className = "empty_tip filter-empty-tip";
-                    tipEl.textContent = "当前筛选条件下没有字体，点击各栏的「全部」可重置筛选";
+                    tipEl.textContent = "无匹配字体，点「全部」重置";
                     tipBox.appendChild(tipEl);
                 }
             }
