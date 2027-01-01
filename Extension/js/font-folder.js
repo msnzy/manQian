@@ -450,6 +450,7 @@
         var out = {};
         if (withType) out.type = "font";
         out.file = String(fileName || m.file || m._file || "");
+        if (m.relPath || m._relPath) out.relPath = String(m.relPath || m._relPath).replace(/\\/g, "/");
         out.name = internalFamily || internalName;
         out.family = internalName || internalFamily;
         out.postScriptName = String(m.postScriptName || "");
@@ -472,6 +473,7 @@
         for (var k in m) {
             if (!Object.prototype.hasOwnProperty.call(m, k)) continue;
             if (k.indexOf("tags_") !== 0 || k === "tags_favorite") continue;
+            if (k === "tags_com" || k === "tags_type" || k === "tags_weight" || k === "tags_other") continue;
             addTagToMap(k.slice(5), m[k]);
         }
         out.tags = tags;
@@ -485,6 +487,7 @@
         var jsonFamily = String(src.family === undefined || src.family === null ? "" : src.family);
         var meta = {
             file: String(src.file || ""),
+            relPath: src.relPath ? String(src.relPath).replace(/\\/g, "/") : "",
             // 互换：JSON.name = 展示名（内部 family）；JSON.family = 英文名（内部 name）
             name: jsonFamily || jsonName,
             family: jsonName || jsonFamily,
@@ -493,11 +496,7 @@
             firstname: "",
             tags_lang: [],
             tags_vendor: [],
-            tags_com: [],
-            tags_type: [],
-            tags_weight: [],
             tags_user: [],
-            tags_other: [],
             tags_favorite: !!src.favorite
         };
         if (Object.prototype.toString.call(src.tags) === "[object Array]") {
@@ -510,7 +509,9 @@
                 if (!Object.prototype.hasOwnProperty.call(src.tags, tk)) continue;
                 var arr = src.tags[tk];
                 if (Object.prototype.toString.call(arr) !== "[object Array]") continue;
-                var field = "tags_" + String(tk).replace(/^tags_/, "");
+                var tkStr = String(tk).replace(/^tags_/, "");
+                if (tkStr === "com" || tkStr === "type" || tkStr === "weight" || tkStr === "other") continue;
+                var field = "tags_" + tkStr;
                 var outArr = [];
                 for (var j = 0; j < arr.length; j++) {
                     if (arr[j] !== undefined && arr[j] !== null && String(arr[j])) outArr.push(String(arr[j]));
@@ -761,6 +762,13 @@
         return String(p || "").replace(/\\/g, "/").split("/").pop();
     }
 
+    // 字体文件在 Fonts 内的相对路径键（组目录 + 文件名）：不同组允许存在同名文件，
+    // 不能再只按 basename 全局去重，否则会丢文件 / 定位错文件。
+    function relFileKey(groupName, fileName) {
+        return (groupName ? String(groupName).replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") + "/" : "") +
+            String(fileName || "");
+    }
+
     function readFileRecords(fs, fullPath, fileName, groupName) {
         var out = [];
         var metas = readMetasCached(fs, fullPath);
@@ -911,8 +919,9 @@
 
         function addFile(store, fullPath, fileName, groupName, targetOrder) {
             var fk = String(fileName).toLowerCase();
-            if (store[fk] || seenFiles[fk]) return;
-            seenFiles[fk] = true;
+            var rk = relFileKey(groupName, fileName).toLowerCase();
+            if (store[fk] || seenFiles[rk]) return;
+            seenFiles[rk] = true;
             var recs = readFileRecords(fs, fullPath, fileName, groupName);
             if (!recs.length) return;
             store[fk] = { name: fileName, recs: recs, filePath: fullPath };
@@ -971,8 +980,9 @@
                     try { gst = fs.statSync(gfull); } catch (eGs) { continue; }
                     if (!gst || !gst.isFile()) continue;
                     var fk = String(gn).toLowerCase();
-                    if (gd.files[fk] || seenFiles[fk]) continue;
-                    seenFiles[fk] = true;
+                    var rk = relFileKey(name, gn).toLowerCase();
+                    if (gd.files[fk] || seenFiles[rk]) continue;
+                    seenFiles[rk] = true;
                     var grecs = readFileRecords(fs, gfull, gn, name);
                     if (!grecs.length) continue;
                     var gEntry = { name: gn, recs: grecs, filePath: gfull };
@@ -1122,7 +1132,7 @@
     //   1) 用 32 位滚动哈希代替拼接大字符串，减少每次轮询的字符串分配；
     //   2) 子目录按目录修改时间缓存签名，目录项没变时只检查组 JSON 的修改时间，
     //      不再每秒重新列出并 stat 文件夹里的全部字体文件。
-    function signature(folder) {
+    function signature(folder, force) {
         var fs;
         try { fs = require("fs"); } catch (e) { return ""; }
         var dir = String(folder || "").replace(/\\/g, "/").replace(/\/+$/, "");
@@ -1171,7 +1181,7 @@
                 var dkey = fp.toLowerCase();
                 var dmt = mtimeOf(st);
                 var cached = g_dirSigCache[dkey];
-                if (cached && cached.mtime === dmt) {
+                if (!force && cached && cached.mtime === dmt) {
                     touchedDirs[dkey] = true;
                     count += cached.count;
                     mix(nm);
@@ -1233,9 +1243,13 @@
     }
 
     function moveFileSync(fs, from, to) {
+        if (samePath(from, to)) return;
+        // 绝不覆盖已有文件：不同分组存在同名文件时，宁可报出错误让用户处理，也不能静默丢数据
+        if (fs.existsSync(to)) throw new Error("目标文件已存在，已跳过以避免覆盖：" + baseName(to));
         try {
             fs.renameSync(from, to);
         } catch (e) {
+            if (fs.existsSync(to)) throw new Error("目标文件已存在，已跳过以避免覆盖：" + baseName(to));
             fs.copyFileSync(from, to);
             fs.unlinkSync(from);
         }
@@ -1274,27 +1288,28 @@
         var key = String(filePath).toLowerCase();
         if (g_jsonTextCache[key] === text) return false;
         try {
-            if (fs.existsSync(filePath)) {
-                var old = fs.readFileSync(filePath, "utf8");
-                if (old === text) {
-                    g_jsonTextCache[key] = text;
-                    return false;
-                }
+            if (fs.existsSync(filePath) && fs.readFileSync(filePath, "utf8") === text) {
+                g_jsonTextCache[key] = text;
+                return false;
             }
         } catch (eReadOld) { }
-        // 原子写：先写 .tmp 再 rename（同盘 rename 是原子操作），避免写到一半把 Fonts.json / 组名.json 写坏
+        // 原子写：先写 .tmp 再 rename（同盘 rename 是原子操作），避免写到一半把 Fonts.json 写坏
+        var tmpPath = filePath + ".tmp";
+        var written = false;
         try {
-            var tmpPath = filePath + ".tmp";
             fs.writeFileSync(tmpPath, text, "utf8");
             try {
                 fs.renameSync(tmpPath, filePath);
+                written = true;
             } catch (eRename) {
-                try { fs.writeFileSync(filePath, text, "utf8"); } catch (eW) { }
+                try { fs.writeFileSync(filePath, text, "utf8"); written = true; } catch (eW) { }
                 try { fs.unlinkSync(tmpPath); } catch (eU) { }
             }
         } catch (eWrite) {
-            fs.writeFileSync(filePath, text, "utf8");
+            try { fs.writeFileSync(filePath, text, "utf8"); written = true; } catch (eW2) { }
         }
+        // 写盘失败绝不能更新内存缓存，也不能让调用方误以为已保存成功
+        if (!written) throw new Error("写入文件失败：" + filePath);
         g_jsonTextCache[key] = text;
         return true;
     }
@@ -1349,10 +1364,12 @@
                 if (item.type === "font") {
                     var fname = baseName(item.file);
                     if (!fname) continue;
-                    var fk = fname.toLowerCase();
-                    if (targets[fk]) continue;
-                    targets[fk] = { folder: "", file: fname };
-                    metaItems.push(compactFontEntryFromMeta(cloneMeta(item.meta, fname), fname, true));
+                    var rk = relFileKey("", fname).toLowerCase();
+                    if (targets[rk]) continue;
+                    targets[rk] = { folder: "", file: fname, rel: fname };
+                    var rootMeta = cloneMeta(item.meta, fname);
+                    rootMeta.relPath = fname;
+                    metaItems.push(compactFontEntryFromMeta(rootMeta, fname, true));
                 } else if (item.type === "group") {
                     var base = safeGroupName(item.name || "字体组");
                     var folderName = base;
@@ -1382,11 +1399,14 @@
                         var nf = baseName(srcFileList[j]);
                         if (!nf) continue;
                         var k2 = nf.toLowerCase();
-                        if (usedFiles[k2] || targets[k2]) continue;
+                        var rk2 = relFileKey(folderName, nf).toLowerCase();
+                        if (usedFiles[k2] || targets[rk2]) continue;
                         usedFiles[k2] = true;
-                        targets[k2] = { folder: folderName, file: nf };
+                        targets[rk2] = { folder: folderName, file: nf, rel: folderName + "/" + nf };
                         files.push(nf);
-                        fontsOut.push(compactFontEntryFromMeta(cloneMeta(srcMetaByFile[k2], nf), nf, false));
+                        var groupMeta = cloneMeta(srcMetaByFile[k2], nf);
+                        groupMeta.relPath = folderName + "/" + nf;
+                        fontsOut.push(compactFontEntryFromMeta(groupMeta, nf, false));
                     }
                     metaItems.push({ type: "group", name: folderName, fonts: fontsOut });
                     groupFilesOut[folderName] = files;
@@ -1395,67 +1415,70 @@
             }
 
             // 先建好所有组文件夹（空组也要创建对应文件夹）
-            for (var dk in desiredDirs) {
-                if (!desiredDirs.hasOwnProperty(dk)) continue;
-                var dpath = dir + "/" + desiredDirs[dk];
-                if (!fs.existsSync(dpath)) fs.mkdirSync(dpath, { recursive: true });
-            }
+            // skipFileScan：仅元数据（收藏 / 标签）变化且结构未变时，跳过建目录、全盘 stat 与移动检查
+            if (!options.skipFileScan) {
+                for (var dk in desiredDirs) {
+                    if (!desiredDirs.hasOwnProperty(dk)) continue;
+                    var dpath = dir + "/" + desiredDirs[dk];
+                    if (!fs.existsSync(dpath)) fs.mkdirSync(dpath, { recursive: true });
+                }
 
-            // 找出现有字体文件的位置（根目录与各层子文件夹）
-            var actual = {};
-            (function walkActual(curDir, groupFolder) {
-                var names = [];
-                try { names = fs.readdirSync(curDir); } catch (e) { return; }
-                for (var a = 0; a < names.length; a++) {
-                    var nm = names[a];
-                    if (!nm || nm.charAt(0) === ".") continue;
-                    var fp = curDir + "/" + nm;
-                    var st = null;
-                    try { st = fs.statSync(fp); } catch (e2) { continue; }
-                    if (!st) continue;
-                    if (st.isFile()) {
-                        if (FONT_EXT_RE.test(nm)) {
-                            var key = nm.toLowerCase();
-                            if (!actual[key]) actual[key] = { path: fp, folder: groupFolder || "" };
+                // 找出现有字体文件的位置（根目录与各层子文件夹）
+                var actual = {};
+                (function walkActual(curDir, groupFolder) {
+                    var names = [];
+                    try { names = fs.readdirSync(curDir); } catch (e) { return; }
+                    for (var a = 0; a < names.length; a++) {
+                        var nm = names[a];
+                        if (!nm || nm.charAt(0) === ".") continue;
+                        var fp = curDir + "/" + nm;
+                        var st = null;
+                        try { st = fs.statSync(fp); } catch (e2) { continue; }
+                        if (!st) continue;
+                        if (st.isFile()) {
+                            if (FONT_EXT_RE.test(nm)) {
+                                var key = relFileKey(groupFolder, nm).toLowerCase();
+                                if (!actual[key]) actual[key] = { path: fp, folder: groupFolder || "" };
+                            }
+                        } else if (st.isDirectory()) {
+                            walkActual(fp, groupFolder || nm);
                         }
-                    } else if (st.isDirectory()) {
-                        walkActual(fp, groupFolder || nm);
+                    }
+                })(dir, "");
+
+                // 按目标相对路径移动文件（不同组同名文件互不干扰）
+                for (var tk in targets) {
+                    if (!targets.hasOwnProperty(tk)) continue;
+                    var target = targets[tk];
+                    var act = actual[tk];
+                    if (!act) continue;
+                    var destDir = target.folder ? (dir + "/" + target.folder) : dir;
+                    var destPath = destDir + "/" + target.file;
+                    if (samePath(act.path, destPath)) continue;
+                    if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
+                    try {
+                        moveFileSync(fs, act.path, destPath);
+                        out.moved.push({ from: act.path, to: destPath });
+                        act.path = destPath;
+                        act.folder = target.folder;
+                    } catch (eMove) {
+                        out.error = out.error || ("移动字体文件失败：" + target.file + "（" + eMove + "）");
                     }
                 }
-            })(dir, "");
 
-            // 按目标位置移动文件
-            for (var tk in targets) {
-                if (!targets.hasOwnProperty(tk)) continue;
-                var target = targets[tk];
-                var act = actual[tk];
-                if (!act) continue;
-                var destDir = target.folder ? (dir + "/" + target.folder) : dir;
-                var destPath = destDir + "/" + target.file;
-                if (samePath(act.path, destPath)) continue;
-                if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
-                try {
-                    moveFileSync(fs, act.path, destPath);
-                    out.moved.push({ from: act.path, to: destPath });
-                    act.path = destPath;
-                    act.folder = target.folder;
-                } catch (eMove) {
-                    out.error = out.error || ("移动字体文件失败：" + target.file + "（" + eMove + "）");
+                // 删除改名 / 解散后留下的空组文件夹（先清掉里面的旧 JSON）
+                var cleanup = options.cleanupGroups || [];
+                for (var c = 0; c < cleanup.length; c++) {
+                    var cname = safeGroupName(cleanup[c]);
+                    var cpath = dir + "/" + cname;
+                    try {
+                        if (fs.existsSync(cpath) && fs.statSync(cpath).isDirectory()) {
+                            cleanupJsonInDir(fs, cpath, "");
+                            if (fs.readdirSync(cpath).length === 0) fs.rmdirSync(cpath);
+                            invalidateJsonCacheUnder(cpath);
+                        }
+                    } catch (eClean) { }
                 }
-            }
-
-            // 删除改名 / 解散后留下的空组文件夹（先清掉里面的旧 JSON）
-            var cleanup = options.cleanupGroups || [];
-            for (var c = 0; c < cleanup.length; c++) {
-                var cname = safeGroupName(cleanup[c]);
-                var cpath = dir + "/" + cname;
-                try {
-                    if (fs.existsSync(cpath) && fs.statSync(cpath).isDirectory()) {
-                        cleanupJsonInDir(fs, cpath, "");
-                        if (fs.readdirSync(cpath).length === 0) fs.rmdirSync(cpath);
-                        invalidateJsonCacheUnder(cpath);
-                    }
-                } catch (eClean) { }
             }
 
             // 顶层顺序与全部分组信息统一写入 Fonts.json（精简格式：顶层直接是数组），并清掉旧版 .fontags.json
@@ -1466,25 +1489,28 @@
             } catch (eLegacyDel) { }
 
             // Fonts.json 写成功后再清理组文件夹里残留的旧「组名.json」等 JSON 文件
-            for (var gkey in desiredDirs) {
-                if (!desiredDirs.hasOwnProperty(gkey)) continue;
-                var gfolder = desiredDirs[gkey];
-                var gdir = dir + "/" + gfolder;
-                if (!fs.existsSync(gdir)) fs.mkdirSync(gdir, { recursive: true });
-                cleanupJsonInDir(fs, gdir, "");
-            }
-            // 非目标目录里遗留的组 JSON 也一并清理（保留 .removed）
-            try {
-                var topNames = fs.readdirSync(dir);
-                for (var tn = 0; tn < topNames.length; tn++) {
-                    var tnm = topNames[tn];
-                    if (!tnm || tnm.charAt(0) === ".") continue;
-                    var tpath = dir + "/" + tnm;
-                    try {
-                        if (fs.statSync(tpath).isDirectory()) cleanupJsonInDir(fs, tpath, "");
-                    } catch (eTdir) { }
+            // 元数据-only 保存（skipFileScan）时结构与目录未变，跳过逐目录 readdir/unlink
+            if (!options.skipFileScan) {
+                for (var gkey in desiredDirs) {
+                    if (!desiredDirs.hasOwnProperty(gkey)) continue;
+                    var gfolder = desiredDirs[gkey];
+                    var gdir = dir + "/" + gfolder;
+                    if (!fs.existsSync(gdir)) fs.mkdirSync(gdir, { recursive: true });
+                    cleanupJsonInDir(fs, gdir, "");
                 }
-            } catch (eTnames) { }
+                // 非目标目录里遗留的组 JSON 也一并清理（保留 .removed）
+                try {
+                    var topNames = fs.readdirSync(dir);
+                    for (var tn = 0; tn < topNames.length; tn++) {
+                        var tnm = topNames[tn];
+                        if (!tnm || tnm.charAt(0) === ".") continue;
+                        var tpath = dir + "/" + tnm;
+                        try {
+                            if (fs.statSync(tpath).isDirectory()) cleanupJsonInDir(fs, tpath, "");
+                        } catch (eTdir) { }
+                    }
+                } catch (eTnames) { }
+            }
             out.ok = !out.error;
             return out;
         } catch (eSync) {
@@ -1586,8 +1612,26 @@
         return { scriptPath: scriptPath, launch: launch };
     }
 
-    // 把 Fonts 文件夹里的字体安装到当前用户（不需要管理员权限）；已安装的会跳过
+    // 安装队列：同一面板内多个扫描请求串行执行，避免并发启动 font_install.py 与缓存读-改-写竞态
+    var g_installQueue = [];
+    var g_installRunning = false;
     function ensureInstalled(fonts, folder, callback) {
+        var cb = typeof callback === "function" ? callback : function () { };
+        g_installQueue.push({ fonts: fonts, folder: folder, cb: cb });
+        if (g_installRunning) return;
+        g_installRunning = true;
+        (function next() {
+            var job = g_installQueue.shift();
+            if (!job) { g_installRunning = false; return; }
+            runEnsureInstalled(job.fonts, job.folder, function (res) {
+                try { job.cb(res); } catch (eCb) { }
+                next();
+            });
+        })();
+    }
+
+    // 把 Fonts 文件夹里的字体安装到当前用户（不需要管理员权限）；已安装的会跳过
+    function runEnsureInstalled(fonts, folder, callback) {
         var cb = typeof callback === "function" ? callback : function () { };
         if (!fonts || !fonts.length) {
             cb({ ok: true, added: [], already: 0, failed: [] });
@@ -1749,11 +1793,20 @@
                             for (var pi = 0; pi < parsed.addedPaths.length; pi++) {
                                 if (mergedPaths.indexOf(parsed.addedPaths[pi]) === -1) mergedPaths.push(parsed.addedPaths[pi]);
                             }
-                            fsMod.writeFileSync(cachePath, JSON.stringify({
+                            // 原子写安装缓存：先写临时文件再 rename，避免并发/中断留半截 JSON
+                            var cacheText = JSON.stringify({
                                 version: 1,
                                 sig: installSig,
                                 addedPaths: mergedPaths
-                            }), "utf8");
+                            });
+                            var cacheTmp = cachePath + ".tmp-" + process.pid + "-" + Date.now();
+                            fsMod.writeFileSync(cacheTmp, cacheText, "utf8");
+                            try {
+                                fsMod.renameSync(cacheTmp, cachePath);
+                            } catch (eRnCache) {
+                                try { fsMod.writeFileSync(cachePath, cacheText, "utf8"); } catch (eWCache) { }
+                                try { fsMod.unlinkSync(cacheTmp); } catch (eUCache) { }
+                            }
                         } catch (eWriteCache) { }
                     }
                     done(parsed);

@@ -415,55 +415,52 @@
 
             <div class="opbox repair_opbox">
                 <div class="repair_bar">
-                    <button type="button" class="rito-button repair_run" id="repair_run" title="用 Photoshop 当前选区修补，结果贴回为「修补选区」图层">
+                    <button type="button" class="rito-button repair_run" id="repair_run" title="框选文字或图案后，点我开始修补">
                         <svg class="repair_svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19l8.5-8.5"/><path d="M11.8 8.2l4 4 2.4-2.4a1.7 1.7 0 0 0 0-2.4l-1.6-1.6a1.7 1.7 0 0 0-2.4 0z"/><path d="M16.4 4.2v2.4M15.2 5.4h2.4"/><path d="M19.2 10.8v2.4M18 12h2.4"/><path d="M8.4 5v2.2M7.3 6.1h2.2"/></svg>
                         <span class="repair_run_label">开始修补</span>
                     </button>
                 </div>
                 <div class="repair_params_box" id="repair_params_box">
                     <button type="button" class="repair_params_head" id="repair_params_toggle" aria-expanded="false"
-                        title="修补参数：上下文范围 / 选区膨胀 / 边缘羽化 / 推理最大边 / 推理设备">
+                        title="点开调整修补参数（一般用默认即可）">
                         <i class="fa fa-sliders rp_head_ico" aria-hidden="true"></i>
                         <span class="rp_head_title">修补参数</span>
                         <span class="rp_head_sum" id="repair_params_sum">默认</span>
                         <i class="fa fa-angle-down rp_caret" aria-hidden="true"></i>
                     </button>
                     <div class="repair_params hide" id="repair_params">
-                        <div class="rp_row">
+                        <div class="rp_row" title="参考选区周围画面，越大越自然、越慢">
                             <div class="rp_row_top"><span class="rp_lbl">上下文</span><span class="rp_val"><b id="repair_ctx_val">448</b> px</span></div>
-                            <input type="range" class="rp_range" id="repair_ctx" data-param="ctx" min="0" max="1024" step="16" value="448"
-                                title="模型参考选区周围多少像素的画面（越大越贴合周围纹理，也越慢）">
+                            <input type="range" class="rp_range" id="repair_ctx" data-param="ctx" min="0" max="1024" step="16" value="448">
                         </div>
-                        <div class="rp_row">
+                        <div class="rp_row" title="向外多修几像素，去掉白边残影">
                             <div class="rp_row_top"><span class="rp_lbl">膨胀</span><span class="rp_val"><b id="repair_dilate_val">2</b> px</span></div>
-                            <input type="range" class="rp_range" id="repair_dilate" data-param="dilate" min="0" max="8" step="1" value="2"
-                                title="把选区向外膨胀多少像素（去掉边缘残留的笔画 / 抗锯齿）">
+                            <input type="range" class="rp_range" id="repair_dilate" data-param="dilate" min="0" max="8" step="1" value="2">
                         </div>
-                        <div class="rp_row">
+                        <div class="rp_row" title="柔化修补边缘，太大容易发虚">
                             <div class="rp_row_top"><span class="rp_lbl">羽化</span><span class="rp_val"><b id="repair_feather_val">1</b> px</span></div>
-                            <input type="range" class="rp_range" id="repair_feather" data-param="feather" min="0" max="4" step="0.5" value="1"
-                                title="修补区域边缘羽化像素（0 为硬边）">
+                            <input type="range" class="rp_range" id="repair_feather" data-param="feather" min="0" max="4" step="0.5" value="1">
                         </div>
-                        <div class="rp_row">
+                        <div class="rp_row" title="AI 处理分辨率，越大越清晰、越慢">
                             <div class="rp_row_top"><span class="rp_lbl">最大边</span><span class="rp_val"><b id="repair_maxside_val">1536</b> px</span></div>
-                            <input type="range" class="rp_range" id="repair_maxside" data-param="maxSide" min="128" max="4096" step="64" value="1536"
-                                title="推理窗口最长边超过该值时等比缩小（越大越精细，也越慢）">
+                            <input type="range" class="rp_range" id="repair_maxside" data-param="maxSide" min="128" max="4096" step="64" value="1536">
                         </div>
                         <div class="rp_presets">
-                            <button type="button" class="rp_chip" data-preset="default" title="上下文 448 / 膨胀 2 / 羽化 1 / 最大边 1536">默认</button>
-                            <button type="button" class="rp_chip" data-preset="fast" title="上下文 256 / 膨胀 2 / 羽化 1 / 最大边 1024：速度优先">快速</button>
-                            <button type="button" class="rp_chip" data-preset="fine" title="上下文 640 / 膨胀 3 / 羽化 1.5 / 最大边 2048：质量优先">精细</button>
+                            <button type="button" class="rp_chip" data-preset="fast" title="最快，适合小图或简单背景">快速</button>
+                            <button type="button" class="rp_chip" data-preset="default" title="推荐，大多数情况用它">默认</button>
+                            <button type="button" class="rp_chip" data-preset="fine" title="更清晰，适合复杂背景">精细</button>
+                            <button type="button" class="rp_chip" data-preset="best" title="质量最高，最慢、更吃显存">最佳</button>
                             <button type="button" class="rp_reset" id="repair_params_reset" title="恢复默认参数">恢复默认</button>
                         </div>
                         <div class="rp_device">
-                            <span class="rp_lbl">推理设备</span>
+                            <span class="rp_lbl" title="选择用显卡还是 CPU 修补">推理设备</span>
+                            <span class="rp_dev_note" id="repair_device_note" title="正在检测显卡…">检测中…</span>
                             <div class="rp_seg" id="repair_device_seg" role="group" aria-label="推理设备">
-                                <button type="button" class="rp_seg_btn" data-device="auto" title="有可用 GPU 就用 GPU，否则用 CPU">自动</button>
-                                <button type="button" class="rp_seg_btn" data-device="cpu" title="始终使用 CPU 推理">CPU</button>
-                                <button type="button" class="rp_seg_btn" data-device="gpu" title="使用 NVIDIA GPU（CUDA）推理">GPU</button>
+                                <button type="button" class="rp_seg_btn" data-device="auto" title="有显卡用显卡，没有就用 CPU">自动</button>
+                                <button type="button" class="rp_seg_btn" data-device="cpu" title="只用 CPU，慢但更稳">CPU</button>
+                                <button type="button" class="rp_seg_btn" data-device="gpu" title="用显卡加速，更快">GPU</button>
                             </div>
                         </div>
-                        <div class="rp_dev_note" id="repair_device_note">正在检测推理设备…</div>
                     </div>
                 </div>
                 <div class="repair_card">
@@ -474,12 +471,19 @@
                         </span>
                         <div class="repair_card_actions">
                             <span class="repair_card_count" id="repair_layer_count"></span>
-                            <button type="button" class="repair_head_btn" id="repair_compare_btn" aria-pressed="false" title="隐藏修补图层查看原图（再次点击恢复）">
-                                <i class="fa fa-eye repair_head_ico" id="repair_compare_ico" aria-hidden="true"></i>
+                            <button type="button" class="repair_head_btn" id="repair_compare_btn" aria-pressed="false" title="隐藏修补结果看原图">
+                                <svg class="repair_head_ico" id="repair_compare_ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M2.6 12S6.1 5.7 12 5.7 21.4 12 21.4 12 17.9 18.3 12 18.3 2.6 12 2.6 12Z"/>
+                                    <circle cx="12" cy="12" r="3"/>
+                                    <path class="repair_eye_slash" d="M4.2 4.2l15.6 15.6"/>
+                                </svg>
                                 <span id="repair_compare_text">对比原图</span>
                             </button>
-                            <button type="button" class="repair_head_btn" id="repair_adopt_all_btn" title="全部采用：每个修补选区只保留当前版本（多版本时保留当前显示的版本），不改动图层结构">
-                                <i class="fa fa-check-circle-o repair_head_ico" aria-hidden="true"></i>
+                            <button type="button" class="repair_head_btn" id="repair_adopt_all_btn" title="每个修补只保留当前显示的版本">
+                                <svg class="repair_head_ico" id="repair_adopt_all_ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="8.6"/>
+                                    <path d="M8.4 12.1l2.4 2.4 4.8-5"/>
+                                </svg>
                                 <span>全部采用</span>
                             </button>
                         </div>

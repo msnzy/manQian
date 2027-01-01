@@ -1439,7 +1439,7 @@ function ftResetFontTags(fonts) {
     if (!fonts || !fonts.length) return false;
     ensureTagGroups();
     var groups = g_settings.tagGroups || [];
-    var fields = ["tags_lang", "tags_vendor", "tags_com", "tags_type", "tags_weight", "tags_user", "tags_other"];
+    var fields = ["tags_lang", "tags_vendor", "tags_user"];
     for (var gi = 0; gi < groups.length; gi++) {
         var gf = groups[gi] && groups[gi].field;
         if (gf && fields.indexOf(gf) === -1) fields.push(gf);
@@ -1926,3 +1926,164 @@ $(document).on("mousedown", ".tm_chip", function (e) {
     }, e);
     return false;
 });
+
+// 导出单个字体的详细信息（收藏、功能 / 自定义标签、可见性等），随 Fonts.json / 组名.json 一起保存
+function fontMetaForJson(f) {
+    if (!f) return null;
+    var rec = {
+        file: f._file || "",
+        relPath: f._relPath || "",
+        name: f.name || "",
+        family: f.displayName || f.family || "",
+        postScriptName: f.postScriptName || "",
+        style: f.style || "",
+        firstname: f.firstname || "",
+        tags_lang: $.isArray(f.tags_lang) ? f.tags_lang.slice() : [],
+        tags_vendor: $.isArray(f.tags_vendor) ? f.tags_vendor.slice() : [],
+        tags_user: $.isArray(f.tags_user) ? f.tags_user.slice() : [],
+        tags_favorite: !!f.tags_favorite
+    };
+    for (var k in f) {
+        if (!Object.prototype.hasOwnProperty.call(f, k)) continue;
+        if (k === "_id" || k === "_type" || k === "_file" || k === "_visiable" || k.charAt(0) === "_") continue;
+        if (k === "file" || k === "visible" || k === "name" || k === "family" ||
+            k === "postScriptName" || k === "style" || k === "firstname" ||
+            k === "tags_lang" || k === "tags_vendor" || k === "tags_com" || k === "tags_type" ||
+            k === "tags_weight" || k === "tags_user" || k === "tags_other" ||
+            k === "tags_favorite") continue;
+        if (k === "tags_com" || k === "tags_type" || k === "tags_weight" || k === "tags_other") continue;
+        var v = f[k];
+        if (typeof v === "function") continue;
+        try {
+            if ($.isArray(v)) rec[k] = v.slice();
+            else if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") rec[k] = v;
+            else if (typeof v === "object") rec[k] = JSON.parse(JSON.stringify(v));
+        } catch (eCopy) { }
+    }
+    return rec;
+}
+
+// Fonts 文件夹结构 / 字体元数据指纹：没有任何变化时跳过整轮 syncLayout
+// （避免每次保存收藏 / 标签都重新构建并序列化全部字体的 JSON）
+var g_lastFolderSyncSig = null;
+var g_lastFolderLayoutSig = null;
+
+function fontDiskMetaSig(f) {
+    var s = (f.name || "") + "\u0001" + (f.family || "") + "\u0001" + (f.postScriptName || "") +
+        "\u0001" + (f.style || "") + "\u0001" + (f.firstname || "") +
+        "\u0001" + (f.tags_favorite ? "1" : "0");
+    for (var k in f) {
+        if (!Object.prototype.hasOwnProperty.call(f, k)) continue;
+        if (k.indexOf("tags_") !== 0 || k === "tags_favorite") continue;
+        if ($.isArray(f[k])) s += "\u0005" + k + "=" + f[k].join("\u0006");
+    }
+    return s;
+}
+
+function folderStructureSignature() {
+    var parts = [];
+    for (var i = 0; i < fontages.list.length; i++) {
+        var top = fontages.list[i];
+        if (!top) continue;
+        if (top._type === "group") {
+            var inner = top.fonts || [];
+            var gparts = [];
+            for (var j = 0; j < inner.length; j++) {
+                var gf = inner[j];
+                if (!gf || !gf._file) continue;
+                gparts.push(gf._file + "\u0001" + fontDiskMetaSig(gf));
+            }
+            parts.push("G\u0002" + (top.groupName || "字体组") + "\u0002" + gparts.join("\u0003"));
+        } else if (top._type === "font") {
+            if (!top._file) continue;
+            parts.push("F\u0002" + top._file + "\u0001" + fontDiskMetaSig(top));
+        }
+    }
+    return parts.join("\u0004");
+}
+
+// 只包含文件归属 / 分组 / 顺序的结构指纹（不含收藏、标签等元数据）：
+// 结构没变时只需更新 Fonts.json，无需遍历 Fonts 目录树检查文件移动
+function folderLayoutSignature() {
+    var parts = [];
+    for (var i = 0; i < fontages.list.length; i++) {
+        var top = fontages.list[i];
+        if (!top) continue;
+        if (top._type === "group") {
+            var inner = top.fonts || [];
+            var gparts = [];
+            for (var j = 0; j < inner.length; j++) {
+                var gf = inner[j];
+                if (!gf || !gf._file) continue;
+                gparts.push(gf._file);
+            }
+            parts.push("G\u0002" + (top.groupName || "字体组") + "\u0002" + gparts.join("\u0003"));
+        } else if (top._type === "font") {
+            if (!top._file) continue;
+            parts.push("F\u0002" + top._file);
+        }
+    }
+    return parts.join("\u0004");
+}
+
+// 把当前内存里的字体列表结构（分组 + 顺序 + 字体详细信息）写回 Fonts 文件夹与 Fonts.json / 组名.json
+function syncFontsFolderStructure(cleanupGroups) {
+    if (typeof FontFolder === "undefined" || !FontFolder || typeof FontFolder.syncLayout !== "function") return null;
+    var folder = getFontsFolderPath();
+    if (!folder) return null;
+    var cleanup = cleanupGroups || [];
+    var baseSig = folderStructureSignature();
+    if (!cleanup.length && baseSig === g_lastFolderSyncSig) {
+        return { ok: true, skipped: true, moved: [] };
+    }
+    var layoutSig = folderLayoutSignature();
+    var skipFileScan = (!cleanup.length && layoutSig === g_lastFolderLayoutSig);
+    var items = [];
+    for (var i = 0; i < fontages.list.length; i++) {
+        var top = fontages.list[i];
+        if (!top) continue;
+        if (top._type === "group") {
+            var files = [];
+            var fontMetas = [];
+            var seenFiles = Object.create(null);
+            var list = top.fonts || [];
+            for (var j = 0; j < list.length; j++) {
+                var f = list[j];
+                if (!f || !f._file) continue;
+                if (!seenFiles[f._file]) {
+                    seenFiles[f._file] = true;
+                    files.push(f._file);
+                    fontMetas.push(fontMetaForJson(f));
+                }
+            }
+            items.push({ type: "group", name: top.groupName || "字体组", files: files, fonts: fontMetas });
+        } else if (top._type === "font") {
+            if (top._file) items.push({ type: "font", file: top._file, meta: fontMetaForJson(top) });
+        }
+    }
+    try {
+        var res = FontFolder.syncLayout(folder, items, { cleanupGroups: cleanup, skipFileScan: skipFileScan });
+        if (res && !res.ok) {
+            ftDebug("[漫嵌] 同步 Fonts 文件夹失败：" + res.error);
+            showToast("同步 Fonts 文件夹失败：" + (res.error || "未知错误"), "error");
+        } else if (res && res.ok) {
+            g_lastFolderSyncSig = baseSig;
+            g_lastFolderLayoutSig = layoutSig;
+            // 只有字体文件真的被移进 / 移出组文件夹时才需要重新扫描并注入 @font-face；
+            // 单纯排序只更新了 Fonts.json / 组名.json，不改 DOM 字体样式，避免界面闪一下
+            if (res.moved && res.moved.length) {
+                try {
+                    var fresh = FontFolder.scan(folder);
+                    if (fresh && fresh.ok) injectFontFolderFaces(fresh.fonts);
+                } catch (eFace) { }
+            }
+            // 这是我们自己整理 Fonts 文件夹引起的变化，刷新监听基线，避免又触发一次重扫
+            refreshFontsFolderBaseline();
+        }
+        return res;
+    } catch (e) {
+        ftDebug("[漫嵌] 同步 Fonts 文件夹出错：" + e);
+        return null;
+    }
+}
+

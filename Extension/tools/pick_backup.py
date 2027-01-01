@@ -9,6 +9,7 @@
 只调用系统 COM 组件（与 WinForms AutoUpgradeEnabled=true 同一个 IFileOpenDialog），
 不依赖 PowerShell，进程启动约 0.1s。
 """
+import argparse
 import ctypes
 import json
 import os

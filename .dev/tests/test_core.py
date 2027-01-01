@@ -507,6 +507,84 @@ class RepairCoreTest(DataDirTestCase):
 
 
 class FontInstallAndJsxTest(unittest.TestCase):
+    def test_data_safety_layer1_fixes(self):
+        def rd(*rel):
+            with open(os.path.join(PROGRAM, *rel), "r", encoding="utf-8") as f:
+                return f.read()
+        ff = rd("js", "font-folder.js")
+        main = rd("js", "main.js")
+        i18n = rd("js", "i18n.js")
+        # 1. 相对路径作为文件键，禁止覆盖已有目标
+        self.assertIn("function relFileKey(groupName, fileName)", ff)
+        self.assertIn("var rk = relFileKey(groupName, fileName).toLowerCase();", ff)
+        self.assertIn("var rk = relFileKey(name, gn).toLowerCase();", ff)
+        self.assertIn('if (fs.existsSync(to)) throw new Error("目标文件已存在', ff)
+        self.assertIn("var key = relFileKey(groupFolder, nm).toLowerCase();", ff)
+        self.assertIn("var rk2 = relFileKey(folderName, nf).toLowerCase();", ff)
+        self.assertIn("out.relPath = String(m.relPath || m._relPath)", ff)
+        self.assertIn("_relPath:", main)
+        # 2. 写盘失败抛错且不更新内存缓存，避免误删旧格式文件
+        self.assertIn('if (!written) throw new Error("写入文件失败：" + filePath);', ff)
+        self.assertNotIn('try { fs.writeFileSync(filePath, text, "utf8"); } catch (eW) { }', ff)
+        # 3. 预览字体缓存以 size+mtime 为键，失败不缓存空值
+        self.assertNotIn("if (g_ftDisplayUrlCache[rel] !== undefined)", main)
+        self.assertIn('var key = (rel.toLowerCase() + "|" + String(st.size || 0) + "|" + String(mtime));', main)
+        self.assertIn("if (Object.prototype.hasOwnProperty.call(g_ftDisplayUrlCache, key))", main)
+        self.assertNotIn('g_ftDisplayUrlCache[rel] = ""', main)
+        # 4. 繁体转换跳过用户数据与已自写属性
+        self.assertIn("if (ftSkip(n, false)) continue;", i18n)
+        self.assertIn('ftTakeAttr(node, "title", true);', i18n)
+        # 5. 已安装字体集合按真实结果重建，清掉失败/卸载残留
+        self.assertIn("function setHostFontNames(psList)", main)
+        self.assertIn("try { setHostFontNames([]); }", main)
+        self.assertIn("if (g_lastFontScanRecords === records) {", main)
+        self.assertIn("setHostFontNames(usableRecords);", main)
+
+    def test_perf_stability_layer2_fixes(self):
+        def rd(*rel):
+            with open(os.path.join(PROGRAM, *rel), "r", encoding="utf-8") as f:
+                return f.read()
+        main = rd("js", "main.js")
+        ff = rd("js", "font-folder.js")
+        repair = rd("js", "repair.js")
+        ocrui = rd("js", "ocr-ui.js")
+        jsx = rd("jsx", "jsx_main.jsx")
+        srv = rd("model", "ocr", "ocr_server.py")
+        # 6. 静默重扫只在结构变化时立即落盘；基线刷新去重
+        self.assertIn("var structureChanged = !g_lastFolderSyncSig || curSyncSig !== g_lastFolderSyncSig;", main)
+        self.assertIn("var g_lastBaselineAt = 0;", main)
+        # 7. 安装串行队列 + 原子缓存
+        self.assertIn("var g_installQueue = [];", ff)
+        self.assertIn("function runEnsureInstalled(", ff)
+        self.assertIn('var cacheTmp = cachePath + ".tmp-"', ff)
+        # 8. @font-face 增量复用与 CSSOM 局部增删
+        self.assertIn("function ftFaceRecSame(a, b)", main)
+        self.assertIn("g_faceRuleTextByAlias", main)
+        self.assertIn("sheet.insertRule(nextRules[insList[ii]], sheet.cssRules.length)", main)
+        # 9. 增量 DOM 锚点二分查找 + 单次滚动校正
+        self.assertIn("二分查找视口顶部锚点", main)
+        self.assertIn("var mid = (lo + hi) >> 1;", main)
+        # 10. JSX 大载荷唯一文件、读后删除、移除 eval 回退
+        self.assertIn('var p = dir + "/jsx-payload-"', main)
+        self.assertIn("function _ftJsonParseStrict(txt)", jsx)
+        self.assertIn("f.remove()", jsx)
+        self.assertNotIn('eval("(" +', jsx)
+        # 11. 修补中间文件按 jobId 隔离
+        self.assertIn("function repairNewJobId()", repair)
+        self.assertIn("repairPruneOldJobs(", repair)
+        self.assertIn("var jobId = repairNewJobId();", repair)
+        # 12. 设备切换等待活跃推理结束
+        self.assertIn("STATE_COND = threading.Condition(STATE_LOCK)", srv)
+        self.assertIn("DEVICE_SWITCHING = True", srv)
+        self.assertIn("if DEVICE_SWITCHING:", srv)
+        # 13. 方向判断批量推理
+        self.assertIn("def direction_batch(self, crops_bgr):", srv)
+        self.assertIn('yeng.direction_batch([items[idx]["crop"] for idx in sub_idxs])', srv)
+        self.assertIn("for b0 in range(0, len(cand_idxs), 12):", srv)
+        # 14. 轮询降频
+        self.assertIn("}, 3500);", ocrui)
+        self.assertIn("var FT_REPAIR_POLL_MS = 3000;", repair)
+
     def test_font_install_helper_basics(self):
         import font_install as fi
         self.assertEqual(fi._reg_suffix("a.otf"), " (OpenType)")
@@ -680,8 +758,20 @@ class RepairParamsAndDeviceTest(unittest.TestCase):
         idx = self._read("index.html")
         for key in ("repair_params_box", "repair_params_toggle", "repair_ctx", "repair_dilate",
                     "repair_feather", "repair_maxside", "repair_params_reset", "repair_device_seg",
-                    'data-device="gpu"', 'data-preset="fast"', "repair_device_note"):
+                    'data-device="gpu"', 'data-preset="fast"', 'data-preset="default"',
+                    'data-preset="fine"', 'data-preset="best"', "repair_device_note",
+                    '<span class="rp_dev_note" id="repair_device_note" title="正在检测显卡…">检测中…</span>',
+                    "参考选区周围画面，越大越自然、越慢", "向外多修几像素，去掉白边残影",
+                    "柔化修补边缘，太大容易发虚", "AI 处理分辨率，越大越清晰、越慢",
+                    "最快，适合小图或简单背景", "推荐，大多数情况用它",
+                    "更清晰，适合复杂背景", "质量最高，最慢、更吃显存"):
             self.assertIn(key, idx, key)
+        # 推理设备状态在设备行内（标签与分段按钮之间），不再在下方单独占一行
+        self.assertNotIn('<div class="rp_dev_note"', idx)
+        dev_block = idx[idx.index('<div class="rp_device">'):idx.index('id="repair_device_seg"')]
+        self.assertIn('id="repair_device_note"', dev_block)
+        for label in (">快速</button>", ">默认</button>", ">精细</button>", ">最佳</button>", ">恢复默认</button>"):
+            self.assertIn(label, idx, label)
         css = self._read("css", "panel.css")
         for sel in (".page6 .repair_params_head", ".page6 .rp_range::-webkit-slider-thumb",
                     ".page6 .rp_chip.on", ".page6 .rp_seg_btn.on", ".page6 .rp_dev_note.ok"):
@@ -693,8 +783,25 @@ class RepairParamsAndDeviceTest(unittest.TestCase):
         self.assertIn("s.repairParams", main)
         rep = self._read("js", "repair.js")
         for key in ("function repairParamsGet(", "function repairParamsSyncUI(", "function repairDeviceRender(",
-                    "REPAIR_PARAM_PRESETS", "repairParamsSave(p)"):
+                    "function repairShortGpuName(", "function repairCpuModel(", "function repairShortCpuName(",
+                    "REPAIR_PARAM_PRESETS", "REPAIR_PRESET_LABELS", "repairParamsSave(p)"):
             self.assertIn(key, rep, key)
+        # 设备行内按 GPU/CPU/自动 显示对应设备名称：GPU→显卡型号，CPU→CPU型号，自动→实际调用的设备名称
+        self.assertIn('$note.addClass(ok ? "ok" : "warn").text(text).attr("title", title);', rep)
+        self.assertIn('title = "使用显卡："', rep)
+        self.assertIn('title = "使用 CPU："', rep)
+        self.assertIn('title = "自动选择显卡："', rep)
+        self.assertIn('title = "自动选择 CPU："', rep)
+        self.assertIn('text = "无显卡"', rep)
+        self.assertIn('.text("检测中…")', rep)
+        self.assertNotIn("已启用 CUDA 加速", rep)
+        self.assertNotIn("当前：GPU", rep)
+        for preset in ("fast: { ctx: 256, dilate: 2, feather: 1, maxSide: 1024 }",
+                       "default: { ctx: 448, dilate: 2, feather: 1, maxSide: 1536 }",
+                       "fine: { ctx: 640, dilate: 3, feather: 1.5, maxSide: 2048 }",
+                       "best: { ctx: 768, dilate: 4, feather: 2, maxSide: 3072 }",
+                       'fast: "快速", default: "默认", fine: "精细", best: "最佳"'):
+            self.assertIn(preset, rep, preset)
         # 请求体带上了面板参数与设备
         self.assertIn("max_side: rp.maxSide", rep)
         self.assertIn("device: rp.device", rep)
@@ -763,7 +870,7 @@ class BatchFeaturesTest(unittest.TestCase):
         self.assertIn("def _variants_for(idx, stage)", srv)
         self.assertIn("FONTAGS_OCR_VERT_HINT", srv)
         self.assertIn("retry_idxs", srv)
-        self.assertIn("YUMARKER_FONT_COUNT + 1] > out[YUMARKER_FONT_COUNT]", srv)
+        self.assertIn("YUMARKER_FONT_COUNT + 1] > o[YUMARKER_FONT_COUNT]", srv)
 
     def test_ocr_text_only_and_large_selection_focus(self):
         # OCR 只输出文本内容，不再分析 / 应用角度、描边、颜色、斜体等原稿样式
@@ -1514,7 +1621,7 @@ class SettingsPolishAndPickBarTest(unittest.TestCase):
         self.assertIn("function oneTag(arr)", main)
         self.assertIn('$(window).off("blur.ftinfomenu")', main)
         self.assertIn("// 进入筛选栏设置页时刷新标签分类列表", main)
-        self.assertIn("list[i].tags_lang = oneTag(list[i].tags_lang);", main)
+        self.assertIn("it.tags_lang = oneTag(it.tags_lang);", main)
         self.assertIn("function cleanLangTags(arr)", main)
         save = drag[drag.index("function saveEnteredTag("):]
         save = save[:save.index("\n}")]
@@ -1869,13 +1976,23 @@ class RepairSmartObjectMergeTest(unittest.TestCase):
     def test_repair_compare_and_adopt_all_icons(self):
         idx = self._read("index.html")
         self.assertIn('id="repair_compare_ico"', idx)
-        self.assertIn('fa fa-eye repair_head_ico', idx)
-        self.assertIn('fa fa-check-circle-o repair_head_ico', idx)
-        self.assertNotIn('<svg class="repair_head_ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="3" y="5"', idx)
+        self.assertIn('<svg class="repair_head_ico" id="repair_compare_ico"', idx)
+        self.assertIn('<svg class="repair_head_ico" id="repair_adopt_all_ico"', idx)
+        self.assertIn('class="repair_eye_slash"', idx)
+        self.assertNotIn('fa fa-eye repair_head_ico', idx)
+        self.assertNotIn('fa fa-check-circle-o repair_head_ico', idx)
         rep = self._read("js", "repair.js")
-        self.assertIn('g_repairCompareOn ? "fa-eye-slash" : "fa-eye"', rep)
+        self.assertNotIn('g_repairCompareOn ? "fa-eye-slash" : "fa-eye"', rep)
+        self.assertNotIn("fa repair_head_ico", rep)
         css = self._read("css", "panel.css")
-        self.assertIn(".page6 .repair_head_ico.fa", css)
+        self.assertIn(".page6 .repair_head_ico {", css)
+        self.assertIn(".page6 #repair_compare_btn.on .repair_eye_slash {", css)
+        self.assertNotIn(".page6 .repair_head_ico.fa", css)
+        ico_css = css[css.index(".page6 .repair_head_ico {"):]
+        ico_css = ico_css[:ico_css.index("}")]
+        self.assertIn("display: block;", ico_css)
+        self.assertIn("width: 14px;", ico_css)
+        self.assertIn("height: 14px;", ico_css)
 
     def test_repair_prepare_unlocks_locked_layer_and_newest_on_top(self):
         jsx = self._read("jsx", "jsx_main.jsx")
@@ -2078,8 +2195,8 @@ class Round2PolishTest(unittest.TestCase):
 
     def test_fonts_watch_immediate_and_group_expand_no_flicker(self):
         main = self._read("js", "main.js")
-        self.assertIn("if (quiet) {\n                try { nowSaveNow(); }", main)
-        self.assertIn("ftScheduleFontsFolderRescan(120)", main)
+        self.assertIn("if (quiet && structureChanged) {\n                try { nowSaveNow(); }", main)
+        self.assertIn("ftScheduleFontsFolderRescan(120, needForce)", main)
         self.assertIn("if (hasFsWatch) return;", main)
         self.assertIn("}, 3000);", main)
         self.assertNotIn("rescanFontsFolderFromWatcher();\n    }, 600);", main)

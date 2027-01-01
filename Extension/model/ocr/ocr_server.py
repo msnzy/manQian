@@ -586,13 +586,23 @@ class YuzuFontEngine:
     def direction(self, crop_bgr):
         """用方向头（输出第 6150/6151 维：横排 / 竖排）判断裁剪图是横排还是竖排。
         返回 True=竖排 / False=横排 / None=判断失败。"""
+        res = self.direction_batch([crop_bgr])
+        return res[0] if res else None
+
+    def direction_batch(self, crops_bgr):
+        """批量方向判断：一次前向推理处理所有候选框，避免逐框 batch=1 的 ResNet50 开销。"""
+        if not crops_bgr:
+            return []
         try:
-            arr = np.asarray(crop_bgr, dtype=np.uint8)
-            if arr.ndim == 2:
-                arr = np.stack([arr, arr, arr], axis=-1)
-            pil = Image.fromarray(np.ascontiguousarray(arr[:, :, :3])).convert("RGB").resize((512, 512), Image.BILINEAR)
-            x = np.asarray(pil, dtype=np.float32) / 255.0
-            x = np.ascontiguousarray(np.transpose(x, (2, 0, 1)))[None, ...]
+            xs = []
+            for crop_bgr in crops_bgr:
+                arr = np.asarray(crop_bgr, dtype=np.uint8)
+                if arr.ndim == 2:
+                    arr = np.stack([arr, arr, arr], axis=-1)
+                pil = Image.fromarray(np.ascontiguousarray(arr[:, :, :3])).convert("RGB").resize((512, 512), Image.BILINEAR)
+                x = np.asarray(pil, dtype=np.float32) / 255.0
+                xs.append(np.transpose(x, (2, 0, 1)))
+            x = np.ascontiguousarray(np.stack(xs, axis=0))
             x_t = self.torch.from_numpy(x)
             if self.device == "cuda":
                 x_t = x_t.to(self.device)
@@ -602,10 +612,10 @@ class YuzuFontEngine:
                 except Exception:
                     pass
             with self.torch.inference_mode():
-                out = self.model(x_t)[0].detach().cpu().numpy().astype(np.float32)
-            return bool(out[YUMARKER_FONT_COUNT + 1] > out[YUMARKER_FONT_COUNT])
+                outs = self.model(x_t).detach().cpu().numpy().astype(np.float32)
+            return [bool(o[YUMARKER_FONT_COUNT + 1] > o[YUMARKER_FONT_COUNT]) for o in outs]
         except Exception:
-            return None
+            return [None] * len(crops_bgr)
 
     def predict(self, crops_rgb, topk=YUMARKER_TOP_K, chinese_only=True):
         """对若干图像（RGB ndarray / PIL.Image）做字体分类，返回每张图的 topk 类别与概率。
@@ -674,6 +684,8 @@ OCR_LOAD_LOCK = threading.Lock()
 YUZU_LOAD_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
 OCR_ACTIVE = 0
+STATE_COND = threading.Condition(STATE_LOCK)
+DEVICE_SWITCHING = False
 LAST_OCR_AT = time.time()
 # 空闲多久后释放 OCR / 字体识别模型内存（秒）；0 表示不启用空闲释放。
 # 默认 300 秒；下次 OCR 请求会按需重新加载，不改变首轮预加载带来的快速识别体验。
@@ -787,15 +799,34 @@ def _unload_models_for_switch():
 
 
 def set_device_pref(pref):
-    """运行时切换推理设备偏好（auto / cpu / gpu），返回解析后的设备信息。"""
-    global DEVICE_PREF
+    """运行时切换推理设备偏好（auto / cpu / gpu），等待在途推理结束后再卸载模型。"""
+    global DEVICE_PREF, DEVICE_SWITCHING
     p = str(pref or "auto").strip().lower()
     if p not in ("auto", "cpu", "gpu"):
         return {"ok": False, "error": "设备参数不正确"}
-    changed = (p != DEVICE_PREF)
-    DEVICE_PREF = p
-    if changed:
-        _unload_models_for_switch()
+    with STATE_COND:
+        if DEVICE_SWITCHING:
+            return {"ok": False, "error": "已有设备切换在进行中，请稍后重试"}
+        DEVICE_SWITCHING = True
+        # 等待所有在途 /ocr、/font 请求释放模型，避免切换时卸载正在推理的模型
+        deadline = time.monotonic() + 30
+        while OCR_ACTIVE > 0:
+            remain = deadline - time.monotonic()
+            if remain <= 0:
+                DEVICE_SWITCHING = False
+                STATE_COND.notify_all()
+                return {"ok": False, "error": "当前有识别任务正在执行，请稍后重试"}
+            STATE_COND.wait(timeout=min(remain, 1.0))
+        changed = (p != DEVICE_PREF)
+        DEVICE_PREF = p
+    try:
+        if changed:
+            # 此时 DEVICE_SWITCHING 仍为 True，新的推理请求会被挡住，直到模型卸载完成
+            _unload_models_for_switch()
+    finally:
+        with STATE_COND:
+            DEVICE_SWITCHING = False
+            STATE_COND.notify_all()
     device, device_name = _resolve_device()
     print("[漫嵌 OCR] 推理设备已设为 %s（实际：%s%s）" % (
         DEVICE_PREF, device, (" · " + device_name) if device_name else ""), flush=True)
@@ -1740,7 +1771,9 @@ def process_ocr(body):
     from fastapi.responses import JSONResponse
     if not isinstance(body, dict):
         return JSONResponse({"ok": False, "error": "请求格式不正确"}, status_code=400)
-    with STATE_LOCK:
+    with STATE_COND:
+        if DEVICE_SWITCHING:
+            return JSONResponse({"ok": False, "error": "正在切换推理设备，请稍后重试"}, status_code=409)
         OCR_ACTIVE += 1
         eng = ENGINE
     try:
@@ -1760,9 +1793,12 @@ def process_ocr(body):
                     return _process_ocr_inner(body, eng_cpu)
             raise
     finally:
-        with STATE_LOCK:
+        with STATE_COND:
             OCR_ACTIVE -= 1
             LAST_OCR_AT = time.time()
+            if OCR_ACTIVE <= 0:
+                OCR_ACTIVE = 0
+                STATE_COND.notify_all()
 
 
 def _process_ocr_inner(body, eng):
@@ -1997,13 +2033,19 @@ def _process_ocr_inner(body, eng):
     else:
         vertical_prior = (tall_count > 0 and tall_count * 2 >= max(1, len(items))) or (orig_h > orig_w * 1.15)
     if any(not_wide_flags) and YUZU_ENGINE is not None and vert_hint_mode != "0":
-        try:
-            for idx, is_cand in enumerate(not_wide_flags):
-                if not is_cand:
-                    continue
-                hints[idx] = YUZU_ENGINE.direction(items[idx]["crop"])
-        except Exception:
-            pass
+        # 分批推理候选框方向：一次全塞入 ResNet50 在密集页面会造成较大内存峰值，
+        # 每批最多 12 张，保持与文字识别批次一致。
+        yeng = YUZU_ENGINE
+        cand_idxs = [idx for idx, is_cand in enumerate(not_wide_flags) if is_cand]
+        batch_hints = []
+        for b0 in range(0, len(cand_idxs), 12):
+            sub_idxs = cand_idxs[b0:b0 + 12]
+            try:
+                batch_hints.extend(yeng.direction_batch([items[idx]["crop"] for idx in sub_idxs]))
+            except Exception:
+                batch_hints.extend([None] * len(sub_idxs))
+        for idx, hint in zip(cand_idxs, batch_hints):
+            hints[idx] = hint
 
     def _variants_for(idx, stage):
         crop = items[idx]["crop"]
@@ -2265,7 +2307,9 @@ def process_font(body):
     from fastapi.responses import JSONResponse
     if not isinstance(body, dict):
         return JSONResponse({"ok": False, "error": "请求格式不正确"}, status_code=400)
-    with STATE_LOCK:
+    with STATE_COND:
+        if DEVICE_SWITCHING:
+            return JSONResponse({"ok": False, "error": "正在切换推理设备，请稍后重试"}, status_code=409)
         OCR_ACTIVE += 1
     try:
         try:
@@ -2280,9 +2324,12 @@ def process_font(body):
                     return _process_font_inner(body)
             raise
     finally:
-        with STATE_LOCK:
+        with STATE_COND:
             OCR_ACTIVE -= 1
             LAST_OCR_AT = time.time()
+            if OCR_ACTIVE <= 0:
+                OCR_ACTIVE = 0
+                STATE_COND.notify_all()
 
 
 def _process_font_inner(body):

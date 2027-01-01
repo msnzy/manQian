@@ -814,7 +814,10 @@ $(function () {
 
 // 面板从后台被切换回前台时也校正一次（CEP 里不一定触发 resize）
 function ftUIOnVisibilityChange() {
-    if (!document.hidden) refWindowSize();
+    if (!document.hidden) {
+        refWindowSize();
+        if (typeof ftSyncPreviewTextPoll === "function") { try { ftSyncPreviewTextPoll(); } catch (eP) { } }
+    }
 }
 document.addEventListener("visibilitychange", ftUIOnVisibilityChange);
 
@@ -997,6 +1000,7 @@ function ftSetPreviewTextInputVisible(show) {
 
 function fontlistDisplayFromFamily() {
     g_vmod = 2;
+    if (typeof ftSyncPreviewTextPoll === "function") { try { ftSyncPreviewTextPoll(); } catch (eP) { } }
     ftSetPreviewTextInputVisible(false);
     if (document.body && document.body.classList.contains("ft-view-preview")) {
         document.body.classList.remove("ft-view-preview");
@@ -1006,68 +1010,7 @@ function fontlistDisplayFromFamily() {
 }
 
 
-/**
- * 可变字体（Variable Font）会被 Photoshop 拆成大量命名实例导出，
- * 例如 Acumin Variable Concept 有 90 个实例，它们的 name / family 完全相同，
- * 只有 style（ExtraCondensed Thin、Wide Black Italic …）不同。
- * 这里在同一容器内出现重名时补上样式名，避免列表看起来像重复 Bug。
- * $scope 可选（jQuery 对象）：只处理指定容器，搜索结果渲染时无需重扫主列表。
- */
-function disambiguateLabels($scope) {
-    // 名称已经直接使用字体文件内的安装名称，不再根据字重自行拼接后缀
-    return;
-    var roots = [];
-    if ($scope && $scope.length) {
-        var scoped = $scope.get();
-        for (var s = 0; s < scoped.length; s++) roots.push(scoped[s]);
-    } else {
-        var listEls = document.querySelectorAll(".fontlist, .fontlist_search");
-        for (var r = 0; r < listEls.length; r++) roots.push(listEls[r]);
-    }
-
-    for (var ri = 0; ri < roots.length; ri++) {
-        var root = roots[ri];
-        if (!root) continue;
-        var containers = [root];
-        var groups = root.querySelectorAll(".group");
-        for (var g = 0; g < groups.length; g++) containers.push(groups[g]);
-
-        for (var c = 0; c < containers.length; c++) {
-            var box = containers[c];
-            var map = Object.create(null);
-            var order = [];
-            var kids = box.children;
-            for (var k = 0; k < kids.length; k++) {
-                var el = kids[k];
-                if (!el.classList || !el.classList.contains("fontitem") || el.classList.contains("groupItem")) continue;
-                var span = ftFirstChildSpan(el);
-                if (!span) continue;
-                var txt = span.textContent;
-                if (map[txt]) {
-                    map[txt].push(el);
-                } else {
-                    map[txt] = [el];
-                    order.push(txt);
-                }
-            }
-
-            for (var oi = 0; oi < order.length; oi++) {
-                var key = order[oi];
-                var items = map[key];
-                if (items.length < 2) continue;
-                for (var i = 0; i < items.length; i++) {
-                    var style = items[i].getAttribute("font_style") || "";
-                    if (!style) continue;
-                    var sp = ftFirstChildSpan(items[i]);
-                    if (!sp) continue;
-                    var newTxt = key + " " + style;
-                    if (sp.textContent !== newTxt) sp.textContent = newTxt;
-                }
-            }
-        }
-    }
-}
-
+// 名称直接使用字体文件内的安装名称，不再做重名样式后缀拼接。
 
 // 上次写入列表的预览文字：值没变就不重复遍历 DOM
 var g_lastPreviewText = null;
@@ -1097,14 +1040,12 @@ function markFontNameLabelsDirty() {
 function ftPrepareLabelsForRenderedContainer($container) {
     g_nameLabelsDirty = false;
     g_previewSpanCache = null;
-    if (typeof disambiguateLabels === "function") disambiguateLabels($container);
 }
 
 function ensureFontNameLabels() {
     if (!g_nameLabelsDirty) return;
     g_nameLabelsDirty = false;
     applyFontListLabelMode();
-    disambiguateLabels();
 }
 
 function invalidatePreviewText() {
@@ -1436,6 +1377,7 @@ window.__ftRegisterCleanup(function () {
 
 function fontlistDisplayFromPreview(force) {
     g_vmod = 3;
+    if (typeof ftSyncPreviewTextPoll === "function") { try { ftSyncPreviewTextPoll(); } catch (eP) { } }
     var inp = document.querySelector(".preview_text");
     var t = inp ? inp.value : "";
     if (t === undefined || t === null || $.trim(String(t)) === "") {

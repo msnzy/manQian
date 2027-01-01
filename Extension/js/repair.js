@@ -14,7 +14,7 @@
     "use strict";
 
     var FT_REPAIR_PORT = 0;  // 当前修补服务端口（由 local-service.js 动态分配）
-    var FT_REPAIR_POLL_MS = 1200;
+    var FT_REPAIR_POLL_MS = 3000;
 
     var g_repairReturn = "main";
     var g_repairOpenAt = 0;
@@ -107,10 +107,12 @@
     var REPAIR_PARAM_DEFAULTS = { ctx: 448, dilate: 2, feather: 1, maxSide: 1536, device: "auto" };
     var REPAIR_PARAM_LIMITS = { ctx: [0, 1024], dilate: [0, 8], feather: [0, 4], maxSide: [128, 4096] };
     var REPAIR_PARAM_PRESETS = {
-        default: { ctx: 448, dilate: 2, feather: 1, maxSide: 1536 },
         fast: { ctx: 256, dilate: 2, feather: 1, maxSide: 1024 },
-        fine: { ctx: 640, dilate: 3, feather: 1.5, maxSide: 2048 }
+        default: { ctx: 448, dilate: 2, feather: 1, maxSide: 1536 },
+        fine: { ctx: 640, dilate: 3, feather: 1.5, maxSide: 2048 },
+        best: { ctx: 768, dilate: 4, feather: 2, maxSide: 3072 }
     };
+    var REPAIR_PRESET_LABELS = { fast: "快速", default: "默认", fine: "精细", best: "最佳" };
     var g_repairHealth = null;      // 最近一次服务端 /health（用于判断 GPU 是否可用）
     var g_repairParamsOpen = false;
 
@@ -148,6 +150,51 @@
         return "";
     }
 
+    function repairShortGpuName(name) {
+        var raw = String(name || "").trim();
+        if (!raw) return "";
+        var s = raw
+            .replace(/^NVIDIA\s+(GeForce\s+)?/i, "")
+            .replace(/^AMD\s+(Radeon\s+)?/i, "")
+            .replace(/^Intel(\(R\))?\s+/i, "")
+            .trim();
+        return s || raw;
+    }
+
+    var g_repairCpuModelCache = null;
+    function repairCpuModel() {
+        if (g_repairCpuModelCache !== null) return g_repairCpuModelCache;
+        var model = "";
+        try {
+            if (typeof require === "function") {
+                var osMod = require("os");
+                if (osMod && typeof osMod.cpus === "function") {
+                    var list = osMod.cpus();
+                    if (list && list.length && list[0] && list[0].model) model = String(list[0].model).trim();
+                }
+            }
+        } catch (eCpu) { model = ""; }
+        g_repairCpuModelCache = model;
+        return model;
+    }
+
+    function repairShortCpuName(name) {
+        var raw = String(name || "").trim();
+        if (!raw) return "";
+        var s = raw
+            .replace(/^\d+(st|nd|rd|th)\s+Gen\s+/i, "")
+            .replace(/^Intel\(R\)\s+/i, "")
+            .replace(/^Core\(TM\)\s+/i, "")
+            .replace(/^Xeon\(R\)\s+/i, "Xeon ")
+            .replace(/^AMD\s+/i, "")
+            .replace(/^Ryzen\s+(AMD\s+)?/i, "Ryzen ")
+            .replace(/\s+\d+-Core\s+Processor$/i, "")
+            .replace(/\s+Processor$/i, "")
+            .replace(/\s+CPU\s+@.*$/i, "")
+            .trim();
+        return s || raw;
+    }
+
     function repairDeviceRender() {
         var p = repairParamsGet();
         var h = g_repairHealth;
@@ -155,24 +202,38 @@
         var gpuOk = known && !!h.cuda_available;
         var $gpu = $('.page6 .rp_seg_btn[data-device="gpu"]');
         $gpu.prop("disabled", known && !gpuOk).toggleClass("is-disabled", known && !gpuOk);
-        $gpu.attr("title", gpuOk ? "使用 NVIDIA GPU（CUDA）推理，速度更快"
-            : (known ? "当前运行时为 CPU 版 PyTorch（或没有可用显卡），GPU 不可用" : "正在检测 GPU…"));
+        $gpu.attr("title", gpuOk ? "用显卡加速，更快"
+            : (known ? "当前显卡不可用" : "正在检测显卡…"));
         var $note = rp$("repair_device_note");
         if (!$note.length) return;
         $note.removeClass("ok warn");
-        if (!known) { $note.text("正在检测推理设备…"); return; }
-        var cur = (h.device === "cuda") ? ("GPU · " + (h.device_name || "CUDA")) : "CPU";
-        if (gpuOk) {
-            if (p.device === "cpu") {
-                $note.text("当前：" + cur + " · 已手动指定 CPU");
-            } else if (h.device === "cuda") {
-                $note.addClass("ok").text("当前：GPU · " + (h.device_name || "CUDA") + " · 已启用 CUDA 加速");
-            } else {
-                $note.text("当前：" + cur + " · 下次修补将使用 GPU");
-            }
-        } else {
-            $note.addClass("warn").text("当前：" + cur + " · 内置运行时为 CPU 版 PyTorch，GPU 不可用");
+        if (!known) {
+            $note.attr("title", "正在检测设备…").text("检测中…");
+            return;
         }
+        var gpuFull = String(h.device_name || "").trim();
+        var gpuShort = repairShortGpuName(gpuFull);
+        var cpuFull = repairCpuModel();
+        var cpuShort = repairShortCpuName(cpuFull);
+        var mode = p.device;
+        var text = "";
+        var title = "";
+        var ok = true;
+        if (mode === "gpu") {
+            if (!gpuOk) { text = "无显卡"; ok = false; title = "未检测到可用显卡"; }
+            else { text = gpuShort || "有显卡"; title = "使用显卡：" + (gpuFull || text); }
+        } else if (mode === "cpu") {
+            text = cpuShort || "CPU";
+            title = "使用 CPU：" + (cpuFull || text);
+        } else if (gpuOk) {
+            // 自动：按实际会调用的设备显示（有可用显卡显示显卡型号，否则显示 CPU 型号）
+            text = gpuShort || "有显卡";
+            title = "自动选择显卡：" + (gpuFull || text);
+        } else {
+            text = cpuShort || "CPU";
+            title = "自动选择 CPU：" + (cpuFull || text);
+        }
+        $note.addClass(ok ? "ok" : "warn").text(text).attr("title", title);
     }
 
     function repairParamsSyncUI() {
@@ -195,7 +256,7 @@
         });
         var $sum = rp$("repair_params_sum");
         if ($sum.length) {
-            $sum.text(preset === "default" ? "默认" : (preset === "fast" ? "快速" : (preset === "fine" ? "精细" : "自定义")));
+            $sum.text(preset ? (REPAIR_PRESET_LABELS[preset] || "自定义") : "自定义");
         }
         $(".page6 .rp_seg_btn").each(function () {
             $(this).toggleClass("on", String($(this).attr("data-device") || "auto") === p.device);
@@ -566,10 +627,8 @@
         var $b = rp$("repair_compare_btn");
         if ($b.length) {
             $b.toggleClass("on", !!g_repairCompareOn).attr("aria-pressed", g_repairCompareOn ? "true" : "false");
-            $b.attr("title", g_repairCompareOn ? "再次点击退出对比，恢复修补图层显示" : "隐藏修补图层查看原图（再次点击恢复）");
+            $b.attr("title", g_repairCompareOn ? "再点一下恢复修补图层" : "隐藏修补结果看原图");
         }
-        var $ico = rp$("repair_compare_ico");
-        if ($ico.length) $ico.attr("class", "fa repair_head_ico " + (g_repairCompareOn ? "fa-eye-slash" : "fa-eye"));
         var $t = rp$("repair_compare_text");
         if ($t.length) $t.text(g_repairCompareOn ? "退出对比" : "对比原图");
         $(".page6").toggleClass("is-comparing", !!g_repairCompareOn);
@@ -829,6 +888,14 @@
         }
     }
 
+    function repairStopPoll() {
+        if (g_repairPollTimer) {
+            try { clearInterval(g_repairPollTimer); } catch (eSp) { }
+            g_repairPollTimer = null;
+        }
+    }
+    window.repairStopPoll = repairStopPoll;
+
     // ---------- 本地 LaMa 修补服务（由 js/local-service.js 统一管理：动态端口 / 令牌 / 运行时快速回退） ----------
     function repairEnsureServer(cb) {
         if (typeof cb !== "function") cb = function () { };
@@ -858,9 +925,15 @@
         });
     }
 
-    function repairGetWorkDir() {
+    function repairNewJobId() {
+        return "job-" + Date.now() + "-" + Math.floor(Math.random() * 1000000);
+    }
+
+    // 每次修补使用独立 job 目录：roi.png / mask.png / out_*.png 不再跨面板互相覆盖
+    function repairGetWorkDir(jobId) {
         var fs = ocrNodeRequire("fs");
         var dir = getConfigDir() + "/repair";
+        if (jobId) dir += "/" + String(jobId).replace(/[^A-Za-z0-9_-]/g, "");
         try {
             if (fs) {
                 if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -883,11 +956,37 @@
         } catch (e2) { }
     }
 
+    // 仅清理超过 30 分钟的历史 job 目录，正在进行的其它面板作业不受影响
+    function repairPruneOldJobs(rootDir, activeJobId) {
+        try {
+            var fs = ocrNodeRequire("fs");
+            if (!fs || !fs.existsSync(rootDir)) return;
+            var names = fs.readdirSync(rootDir) || [];
+            var cutoff = Date.now() - 30 * 60 * 1000;
+            for (var i = 0; i < names.length; i++) {
+                var nm = names[i];
+                if (!/^job-\d+-\d+$/.test(nm) || nm === activeJobId) continue;
+                var p = rootDir + "/" + nm;
+                try {
+                    var st = fs.statSync(p);
+                    if (!st.isDirectory() || st.mtimeMs >= cutoff) continue;
+                    var files = fs.readdirSync(p) || [];
+                    for (var j = 0; j < files.length; j++) {
+                        try { fs.unlinkSync(p + "/" + files[j]); } catch (eF) { }
+                    }
+                    try { fs.rmdirSync(p); } catch (eRm) { }
+                } catch (eSt) { }
+            }
+        } catch (ePrune) { }
+    }
+
     // ---------- 修补流水线：导出选区 → 启动服务 → 推理 → 贴回 ----------
     function repairStartPipeline(opts) {
         opts = opts || {};
         var regenLayerName = String(opts.regenLayerName || "");
-        var workDir = repairGetWorkDir();
+        var jobId = repairNewJobId();
+        repairPruneOldJobs(getConfigDir() + "/repair", jobId);
+        var workDir = repairGetWorkDir(jobId);
         if (!workDir) {
             repairFail("无法创建修补临时目录");
             return;

@@ -1321,7 +1321,13 @@ function startOcrLayerPoll() {
     if (g_ocrLayerPollIntervalId) return;
     g_ocrLayerPollIntervalId = setInterval(function () {
         try { ocrCheckGeneratedLayers(); } catch (ePoll) { }
-    }, 1500);
+    }, 3500);
+}
+
+function stopOcrLayerPoll() {
+    if (!g_ocrLayerPollIntervalId) return;
+    clearInterval(g_ocrLayerPollIntervalId);
+    g_ocrLayerPollIntervalId = 0;
 }
 
 function ftOcrOnWindowFocus() {
@@ -1501,6 +1507,51 @@ function ocrDragGhostShow(indices, x, y) {
     ocrDragGhostMove(x, y);
 }
 
+var g_ocrDragRaf = 0;
+
+// 拖动过程中缓存行矩形：只有滚动 / 窗口尺寸变化才重新测量，避免每次 mousemove 都全表布局
+function ocrDragRowsCache(d) {
+    var container = document.getElementById("ocr_result");
+    if (!container) return null;
+    var st = container.scrollTop;
+    var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    if (d.rows && d.rowsScroll === st && d.rowsVW === vw && d.rowsVH === vh) {
+        return { container: container, rows: d.rows, dragged: d.draggedRects || [] };
+    }
+    var rows = [];
+    var dragged = [];
+    var list = container.querySelectorAll(".ocr_line");
+    for (var i = 0; i < list.length; i++) {
+        var el = list[i];
+        var ridx = parseInt(el.getAttribute("data-idx"), 10);
+        if (isNaN(ridx)) continue;
+        var r = el.getBoundingClientRect();
+        if (d.indices.indexOf(ridx) >= 0) {
+            dragged.push({ top: r.top, bottom: r.bottom });
+        } else {
+            rows.push({ el: el, idx: ridx, top: r.top, bottom: r.bottom, height: r.height });
+        }
+    }
+    d.rows = rows;
+    d.draggedRects = dragged;
+    d.rowsScroll = st;
+    d.rowsVW = vw;
+    d.rowsVH = vh;
+    return { container: container, rows: rows, dragged: dragged };
+}
+
+function ocrDragScheduleUpdate(x, y) {
+    if (!g_ocrDrag) return;
+    g_ocrDrag.lastX = x;
+    g_ocrDrag.lastY = y;
+    if (g_ocrDragRaf) return;
+    g_ocrDragRaf = requestAnimationFrame(function () {
+        g_ocrDragRaf = 0;
+        if (!g_ocrDrag) return;
+        ocrDragUpdateTarget(g_ocrDrag.lastX, g_ocrDrag.lastY);
+    });
+}
+
 function ocrDragUpdateTarget(x, y) {
     if (!g_ocrDrag) return;
     var d = g_ocrDrag;
@@ -1515,7 +1566,8 @@ function ocrDragUpdateTarget(x, y) {
     }
 
     // 拖到列表上下边缘时自动滚动
-    var container = $("#ocr_result")[0];
+    var cache = ocrDragRowsCache(d);
+    var container = cache ? cache.container : null;
     var cr = null;
     if (container) {
         cr = container.getBoundingClientRect();
@@ -1524,26 +1576,23 @@ function ocrDragUpdateTarget(x, y) {
         else if (y > cr.bottom - edge) container.scrollTop += 12;
     }
 
-    $("#ocr_result .ocr_line").removeClass("drop-before drop-after drop-merge");
+    // 只清理上一次高亮的那一行，不再每次全表 removeClass
+    if (d.hoverEl) {
+        d.hoverEl.classList.remove("drop-before", "drop-after", "drop-merge");
+        d.hoverEl = null;
+    }
     d.target = null;
     d.mode = null;
 
     // 鼠标仍在被拖动的行区域里时不显示放置提示
-    var overDragged = false;
-    $("#ocr_result .ocr_line").each(function () {
-        var ridx = parseInt($(this).attr("data-idx"), 10);
-        if (d.indices.indexOf(ridx) < 0) return;
-        var r = this.getBoundingClientRect();
-        if (y >= r.top && y <= r.bottom) overDragged = true;
-    });
-    if (overDragged) return;
+    if (cache && cache.dragged) {
+        for (var di = 0; di < cache.dragged.length; di++) {
+            var dr = cache.dragged[di];
+            if (y >= dr.top && y <= dr.bottom) return;
+        }
+    }
 
-    var rows = [];
-    $("#ocr_result .ocr_line").each(function () {
-        var ridx = parseInt($(this).attr("data-idx"), 10);
-        if (isNaN(ridx) || d.indices.indexOf(ridx) >= 0) return;
-        rows.push({ el: this, idx: ridx, rect: this.getBoundingClientRect() });
-    });
+    var rows = cache ? cache.rows : [];
     if (!rows.length) return;
 
     // 拖到列表最底 / 最顶边缘时，强制放到最后 / 最前（即使最后一行是多行文字组）
@@ -1551,34 +1600,37 @@ function ocrDragUpdateTarget(x, y) {
         if (y >= cr.bottom - 30) {
             var lastEdgeRow = rows[rows.length - 1];
             d.target = lastEdgeRow.idx; d.mode = "after";
-            $(lastEdgeRow.el).addClass("drop-after");
+            lastEdgeRow.el.classList.add("drop-after");
+            d.hoverEl = lastEdgeRow.el;
             return;
         }
         if (y <= cr.top + 30) {
             var firstEdgeRow = rows[0];
             d.target = firstEdgeRow.idx; d.mode = "before";
-            $(firstEdgeRow.el).addClass("drop-before");
+            firstEdgeRow.el.classList.add("drop-before");
+            d.hoverEl = firstEdgeRow.el;
             return;
         }
     }
 
     var found = false;
     for (var i = 0; i < rows.length; i++) {
-        var r = rows[i].rect;
-        if (y >= r.top && y <= r.bottom) {
-            var rel = (y - r.top) / Math.max(1, r.height);
+        var row = rows[i];
+        if (y >= row.top && y <= row.bottom) {
+            var rel = (y - row.top) / Math.max(1, row.height);
             var allowMerge = (d.indices.length === 1);
             // 只有正中间一小段是「合并」，上下两侧分别是放前面 / 放后面，避免多行文字组过高时误判
             if (allowMerge && rel > 0.42 && rel < 0.58) {
-                d.target = rows[i].idx; d.mode = "merge";
-                $(rows[i].el).addClass("drop-merge");
+                d.target = row.idx; d.mode = "merge";
+                row.el.classList.add("drop-merge");
             } else if (rel < 0.5) {
-                d.target = rows[i].idx; d.mode = "before";
-                $(rows[i].el).addClass("drop-before");
+                d.target = row.idx; d.mode = "before";
+                row.el.classList.add("drop-before");
             } else {
-                d.target = rows[i].idx; d.mode = "after";
-                $(rows[i].el).addClass("drop-after");
+                d.target = row.idx; d.mode = "after";
+                row.el.classList.add("drop-after");
             }
+            d.hoverEl = row.el;
             found = true;
             break;
         }
@@ -1586,9 +1638,10 @@ function ocrDragUpdateTarget(x, y) {
     if (!found) {
         // 鼠标在行间隙、列表顶部或底部之外：按位置插入到最前 / 最后
         for (var j = 0; j < rows.length; j++) {
-            if (y < rows[j].rect.top) {
+            if (y < rows[j].top) {
                 d.target = rows[j].idx; d.mode = "before";
-                $(rows[j].el).addClass("drop-before");
+                rows[j].el.classList.add("drop-before");
+                d.hoverEl = rows[j].el;
                 found = true;
                 break;
             }
@@ -1596,7 +1649,8 @@ function ocrDragUpdateTarget(x, y) {
         if (!found) {
             var last = rows[rows.length - 1];
             d.target = last.idx; d.mode = "after";
-            $(last.el).addClass("drop-after");
+            last.el.classList.add("drop-after");
+            d.hoverEl = last.el;
         }
     }
 }
@@ -1623,7 +1677,10 @@ function ocrBeginRowDrag(idx, e) {
         moved: true,
         target: null,
         mode: null,
-        ghostShown: false
+        ghostShown: false,
+        rows: null,
+        draggedRects: null,
+        hoverEl: null
     };
     $("#ocr_result .ocr_line").each(function () {
         var ri = parseInt($(this).attr("data-idx"), 10);
@@ -1634,7 +1691,7 @@ function ocrBeginRowDrag(idx, e) {
     // 鼠标停在列表边缘不动时也能持续自动滚动并重新计算放置目标
     g_ocrDragTimer = setInterval(function () {
         if (!g_ocrDrag) return;
-        ocrDragUpdateTarget(g_ocrDrag.lastX, g_ocrDrag.lastY);
+        ocrDragScheduleUpdate(g_ocrDrag.lastX, g_ocrDrag.lastY);
     }, 35);
     ocrDragUpdateTarget(e.clientX, e.clientY);
 }
@@ -1678,7 +1735,7 @@ $(document).on("mousemove", function (e) {
     d.lastY = e.clientY;
     if (Math.abs(e.clientY - d.startY) > 3) d.moved = true;
     if (!d.moved) return;
-    ocrDragUpdateTarget(e.clientX, e.clientY);
+    ocrDragScheduleUpdate(e.clientX, e.clientY);
 });
 
 $(document).on("mouseup", function (e) {
@@ -1695,6 +1752,7 @@ $(document).on("mouseup", function (e) {
     }
     var d = g_ocrDrag;
     g_ocrDrag = null;
+    if (g_ocrDragRaf) { cancelAnimationFrame(g_ocrDragRaf); g_ocrDragRaf = 0; }
     if (g_ocrDragTimer) { clearInterval(g_ocrDragTimer); g_ocrDragTimer = null; }
     $("body").removeClass("ocr_dragging");
     $(".page5 .ocr_drag_ghost").remove();
@@ -1742,6 +1800,7 @@ $(window).on("blur", function () {
     g_ocrDragPending = null;
     if (!g_ocrDrag) return;
     g_ocrDrag = null;
+    if (g_ocrDragRaf) { cancelAnimationFrame(g_ocrDragRaf); g_ocrDragRaf = 0; }
     if (g_ocrDragTimer) { clearInterval(g_ocrDragTimer); g_ocrDragTimer = null; }
     $("body").removeClass("ocr_dragging");
     $(".page5 .ocr_drag_ghost").remove();

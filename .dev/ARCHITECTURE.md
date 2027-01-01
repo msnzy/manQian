@@ -62,9 +62,9 @@
 ## 6. LaMa 修补服务（model/repair/repair_server.py）
 
 - 模型 `model/repair/lama-manga.safetensors` 与 `config.json` 同目录；自实现 Big-LaMa `FFCResNetGenerator`；`POST /repair` 接收原图与 mask 路径（可选 `origin: [x,y]` = 图像左上角在文档中的坐标），按 `ctx / max_side / dilate_px / feather_px`（均带范围夹紧）推理，只把 mask 区域写入结果 RGBA PNG；返回的 `paste_rect` / `window` 已按 origin 换算回文档坐标；默认输出到临时目录 `fonttags-repair`，若传 `output_path` 则必须位于允许目录且为 `.png`。
-- 修补参数面板（page6）：上下文 `ctx`（0~1024）/ 膨胀 `dilate`（0~8）/ 羽化 `feather`（0~4）/ 推理最大边 `max_side`（128~4096）/ 推理设备 `device`（auto|cpu|gpu），持久化在 `g_settings.repairParams`（`repair.js repairParamsGet/SyncUI`，滑块 + 预设「默认/快速/精细」+ 恢复默认）；每次 /repair 请求带上这些参数，重新修补（regen）时 ctx/dilate/feather 仍用参数变体、`max_side` 与 `device` 用面板值。
+- 修补参数面板（page6）：上下文 `ctx`（0~1024）/ 膨胀 `dilate`（0~8）/ 羽化 `feather`（0~4）/ 推理最大边 `max_side`（128~4096）/ 推理设备 `device`（auto|cpu|gpu），持久化在 `g_settings.repairParams`（`repair.js repairParamsGet/SyncUI`，滑块 + 预设「快速/默认/精细/最佳」+ 恢复默认，滑块行/预设/设备均带精简新手提示 tooltip）；每次 /repair 请求带上这些参数，重新修补（regen）时 ctx/dilate/feather 仍用参数变体、`max_side` 与 `device` 用面板值。
 - PyTorch 双构建：默认启用 CUDA 版 torch 2.14.1+cu130（`runtime/python/.../site-packages`），CPU 版 torch 2.15.0+cpu 保留在 `runtime/torch-cpu/`；`tools/switch_torch.py --status/--to cpu|--to cuda` 负责整组切换（torch/torchvision/dist-info 一起搬家）。GPU 加载后做一次 64×64 小图预热（首次 CUDA 前向要编译 kernel，约 9s→预热后每次约 1s）。
-- 推理设备：`repair_server.py _device_info()` 按 `torch.cuda.is_available()` 选 cuda/cpu（GPU 不可用时自动回退 CPU）；`load_model(pref)` 把模型 `.to(device)`，`run_lama_on_window` 把输入搬到设备并 `.cpu()` 取回，显存不足时报错提示调小「最大边」或改 CPU；请求里的 `device` 与已加载设备不一致时在本次请求内重载模型；`/health` 与 `/repair` 响应带 `device / device_name / cuda_available / device_pref / torch_version / torch_cuda`，面板据此显示「当前：GPU · 型号」或「CPU · 内置运行时为 CPU 版 PyTorch」。
+- 推理设备：`repair_server.py _device_info()` 按 `torch.cuda.is_available()` 选 cuda/cpu（GPU 不可用时自动回退 CPU）；`load_model(pref)` 把模型 `.to(device)`，`run_lama_on_window` 把输入搬到设备并 `.cpu()` 取回，显存不足时报错提示调小「最大边」或改 CPU；请求里的 `device` 与已加载设备不一致时在本次请求内重载模型；`/health` 与 `/repair` 响应带 `device / device_name / cuda_available / device_pref / torch_version / torch_cuda`，面板在「推理设备」同一行内按当前选择精简显示名称：选 GPU→显卡型号（如「RTX 5060」，无可用显卡显示「无显卡」），选 CPU→CPU 型号（`os.cpus()[0].model` 经 `repairShortCpuName` 精简，如「Ryzen 7 5700X」），选 自动→实际调用设备名（CUDA 可用显示显卡型号，否则显示 CPU 型号）；检测中显示「检测中…」，完整信息放在悬停 title（原详细状态句与下方独立状态行已移除）。
 - 修补工作目录为 `<configDir>/repair`（`%APPDATA%/fonttags/repair`）；JSX `ps_repairPrepare` 把选区缓存到临时通道后，直接对当前文档 `saveAs` 副本导出整幅原图 PNG，再用临时蒙版图层（黑底 + 选区白色）导出 mask PNG 后立即删除该图层——全程不新建任何文档，`doc.suspendHistory` 把建通道/存选区/蒙版导出合并为一步历史；服务端按 mask bbox + ctx 自己裁窗口（`origin=[0,0]`），`ps_repairApply` 通过 `placeEvent` 贴回「修补图层」并清理临时通道。
 
 ## 7. 项目结构、字体库与字体安装
@@ -181,7 +181,7 @@
   - `_ftRepairMergeGroupToSmartObject`：收集修补选区（`_ftRepairCollectPatchesNewestTop`，递归展开版本文件夹，最新在上）并按顺序重命名为 修补选区1、2…；底图（被修补图层）在最下；`_ftRepairMergeLayersIntoFlatSO` 用 ActionManager `selectionModifier = addToSelection` 多选这些图层 → `newPlacedLayer`，智能对象内部直接是扁平图层（不再包文件夹 / 不嵌套），名字取底图名；`_ftRepairMoveToPlacement` 放回原被修补图层位置，`g.remove()` 删除修补图层文件夹；
   - 第二次及以后合并：目标已是智能对象时在本文件内 `rasterize(RasterizeType.ENTIRELAYER)` 把它变成普通图层当底图，再和新的修补选区一起重新合成一个扁平智能对象（全程不 `placedLayerEditContents`、不打开临时 psb 文档、不嵌套）；合并后更新 `__ftRepairLastTarget`；没有修补图层组时再次全部采用返回 `ok:true, reason:"no-group"`。
   - 第二次及以后合并（目标已是智能对象）：`_ftRepairInsertPatchesIntoSmartObject`：`placedLayerEditContents` 临时打开智能对象内容文档 → 把内容里的旧文件夹拍平 → 切回主文档倒序 `duplicate` 新补丁到内部 `PLACEATBEGINNING`（最上层）→ 内部所有修补选区按 top→bottom 重编号 修补选区1、2、…（原有补丁保留，不烘入底图）→ 保存关闭，删「修补图层」组；智能对象位置 / id 不变。
-  - 修补页头部按钮图标：对比原图改用 FontAwesome `fa-eye`（对比中切 `fa-eye-slash`；`#repair_compare_ico`），全部采用改用 `fa-check-circle`；`.repair_head_ico.fa` 字号 12.5px / 行高 13px。
+  - 修补页头部按钮图标：对比原图 / 全部采用改用内联 SVG（`#repair_compare_ico` / `#repair_adopt_all_ico`，14×14 `display:block` flex 居中，`#repair_compare_btn.on .repair_eye_slash` 显示斜线表示对比中）。
 - 本轮修复/优化：
   - 字体文件夹自动刷新加固：`fs.watch` 监听 + 轮询 + 新增窗口 `focus` / `visibilitychange` 补检（`ftCheckFontsFolderOnFocus`），防止后台节流或漏事件时拖入 Fonts 文件夹后不刷新。
   - 字体组展开动画移除：去掉 `ftSoftExpandGroup` 与 `.ft-group-soft-open / ftGroupSoftIn`，定位字体时恢复之前直接展开的方式（保留平滑滚动）。

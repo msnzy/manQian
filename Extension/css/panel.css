@@ -7003,10 +7003,10 @@ body.ps-dark.doc-font-filter .fontlist .group > .fontitem:not(.pick):not(.pickG)
     align-items: center;
     -webkit-justify-content: center;
     justify-content: center;
-    gap: 4px;
+    gap: 5px;
     height: 24px;
     margin: 0;
-    padding: 0 7px 0 6px;
+    padding: 0 8px 0 7px;
     box-sizing: border-box;
     border: 1px solid var(--rp-border);
     border-radius: 4px;
@@ -7018,7 +7018,13 @@ body.ps-dark.doc-font-filter .fontlist .group > .fontitem:not(.pick):not(.pickG)
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
+    vertical-align: middle;
     transition: background-color .12s, border-color .12s, color .12s;
+}
+
+.page6 .repair_head_btn > span {
+    display: block;
+    line-height: 1;
 }
 
 .page6 .repair_head_btn:hover:not(:disabled) {
@@ -7039,10 +7045,22 @@ body.ps-dark.doc-font-filter .fontlist .group > .fontitem:not(.pick):not(.pickG)
     display: block;
     -webkit-flex: 0 0 auto;
     flex: 0 0 auto;
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    padding: 0;
     color: var(--rp-muted);
+    overflow: visible;
     transition: color .14s;
+}
+
+.page6 .repair_eye_slash {
+    opacity: 0;
+    transition: opacity .12s;
+}
+
+.page6 #repair_compare_btn.on .repair_eye_slash {
+    opacity: 1;
 }
 
 @media (max-width: 320px) {
@@ -8107,13 +8125,16 @@ body.ps-dark .page6 .rp_range::-webkit-slider-thumb {
     display: flex;
     -webkit-align-items: center;
     align-items: center;
+    -webkit-flex-wrap: wrap;
+    flex-wrap: wrap;
     gap: 5px;
+    row-gap: 4px;
     margin-top: 1px;
 }
 
 .page6 .rp_chip {
     height: 22px;
-    padding: 0 10px;
+    padding: 0 9px;
     font-family: inherit;
     font-size: 11px;
     line-height: 1;
@@ -8158,9 +8179,16 @@ body.ps-dark .page6 .rp_range::-webkit-slider-thumb {
     display: flex;
     -webkit-align-items: center;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    min-height: 22px;
     padding-top: 9px;
     border-top: 1px solid var(--rp-border);
+}
+
+.page6 .rp_device .rp_lbl {
+    -webkit-flex: 0 0 auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
 }
 
 .page6 .rp_seg {
@@ -8208,10 +8236,15 @@ body.ps-dark .page6 .rp_range::-webkit-slider-thumb {
 }
 
 .page6 .rp_dev_note {
+    -webkit-flex: 1 1 auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 10.5px;
-    line-height: 1.55;
+    line-height: 1.2;
     color: var(--rp-muted);
-    word-break: break-word;
 }
 
 .page6 .rp_dev_note.ok {
@@ -8915,16 +8948,6 @@ body.theme-dark .fontitem .info_box .info_del_btn.confirm {
 
 
     to { opacity: 1; transform: none; }
-}
-/* 修补页卡片头部按钮（对比原图 / 全部采用）：FontAwesome 图标与原来的 13px SVG 图标等大居中 */
-.page6 .repair_head_ico.fa {
-    font-family: FontAwesome;
-    font-weight: normal;
-    font-size: 12.5px;
-    line-height: 13px;
-    width: 13px;
-    height: 13px;
-    text-align: center;
 }
 /* ========== 深色主题：PS 风格深灰浮层提示条，图标保持彩色徽标 ========== */
 body.ps-dark .fc_noticebar,

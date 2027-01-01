@@ -204,6 +204,7 @@ function listDragClearUI() {
     if ($(".drag-away").length) {
         // 只把「拿在手上」的样式摘掉；筛选状态已经是最新的，不必再刷一遍列表
         $(".drag-away").removeClass("drag-away");
+        g_listDragBlocksCache = null;
         if (!g_dragRefreshed) getbooList();
     }
 }
@@ -211,6 +212,7 @@ function listDragClearUI() {
 function listDragEnd() {
     var d = g_listDrag;
     g_listDrag = null;
+    g_listDragBlocksCache = null;
     if (d && !d.committed) rollbackListDrag(d);
     listDragClearUI();
 }
@@ -503,39 +505,91 @@ function listDropPreview($t, y) {
 }
 
 // 取列表里可见的顶层块（散字体 .fontitem 或字体组 .group），按视觉顺序
-function listTopLevelBlocks() {
+// 拖动时缓存块列表与内容坐标（相对滚动内容顶部），滚动时只需换算而不重复测量全部节点
+var g_listDragBlocksCache = null;
+
+function listTopLevelBlockCache() {
     var $box = listDragBox();
-    var blocks = [];
-    if (!$box.length) return blocks;
-    $box.children().each(function () {
-        var $el = $(this);
-        if ($el.hasClass("group")) {
-            var $gi = $el.find(".groupItem").first();
-            if ($gi.length) blocks.push({ el: this, $item: $gi, isGroup: true });
-        } else if ($el.hasClass("fontitem")) {
-            blocks.push({ el: this, $item: $el, isGroup: false });
+    if (!$box.length) return null;
+    var box = $box[0];
+    var cache = g_listDragBlocksCache;
+    if (cache && cache.box === box) return cache;
+    var br = box.getBoundingClientRect();
+    var st = box.scrollTop;
+    var items = [];
+    var children = box.children;
+    for (var i = 0; i < children.length; i++) {
+        var el = children[i];
+        if (!el || !el.classList) continue;
+        var itemEl = null;
+        var isGroup = false;
+        if (el.classList.contains("group")) {
+            itemEl = el.querySelector(".groupItem");
+            if (!itemEl) continue;
+            isGroup = true;
+        } else if (el.classList.contains("fontitem")) {
+            itemEl = el;
+        } else {
+            continue;
         }
-    });
-    return blocks;
+        var r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        items.push({
+            el: el,
+            $item: $(itemEl),
+            isGroup: isGroup,
+            top: r.top - br.top + st,
+            height: r.height,
+            left: r.left - br.left,
+            width: r.width
+        });
+    }
+    cache = { box: box, items: items };
+    g_listDragBlocksCache = cache;
+    return cache;
+}
+
+function listTopLevelBlocks() {
+    var cache = listTopLevelBlockCache();
+    if (!cache) return [];
+    var out = [];
+    for (var i = 0; i < cache.items.length; i++) {
+        out.push({ el: cache.items[i].el, $item: cache.items[i].$item, isGroup: cache.items[i].isGroup });
+    }
+    return out;
 }
 
 // 鼠标落在列表空白区域（例如最后一个字体组下方）时，算出应插到哪个块之前/之后
 function listEmptyAreaDropTarget(clientY) {
-    var blocks = listTopLevelBlocks();
-    if (!blocks.length) return null;
-    var last = null;
-    for (var i = 0; i < blocks.length; i++) {
-        var r = blocks[i].el.getBoundingClientRect();
-        if (r.width === 0 && r.height === 0) continue;
-        if (clientY < r.top) {
-            return { $item: blocks[i].$item, before: true, rect: r };
-        }
-        if (clientY >= r.top && clientY <= r.bottom) {
-            return { $item: blocks[i].$item, before: clientY < r.top + r.height / 2, rect: r };
-        }
-        last = { $item: blocks[i].$item, rect: r };
+    var cache = listTopLevelBlockCache();
+    if (!cache || !cache.items.length) return null;
+    var box = cache.box;
+    var br = box.getBoundingClientRect();
+    var st = box.scrollTop;
+    var cy = clientY - br.top + st;
+    var items = cache.items;
+    function rectOf(it) {
+        return {
+            top: br.top + it.top - st,
+            bottom: br.top + it.top + it.height - st,
+            left: br.left + it.left,
+            width: it.width
+        };
     }
-    if (last) return { $item: last.$item, before: false, rect: last.rect };
+    var last = null;
+    for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        var top = it.top;
+        var bottom = top + it.height;
+        if (cy < top) {
+            return { $item: it.$item, before: true, rect: rectOf(it) };
+        }
+        if (cy >= top && cy <= bottom) {
+            return { $item: it.$item, before: cy < top + it.height / 2, rect: rectOf(it) };
+        }
+        last = it;
+    }
+    if (last) return { $item: last.$item, before: false, rect: rectOf(last) };
     return null;
 }
 
@@ -863,6 +917,7 @@ function bindListDrag($scope) {
             savedBarStates: null,
             entered: null
         };
+        g_listDragBlocksCache = null;
 
         var oe = e.originalEvent;
         if (oe.dataTransfer) {
@@ -1145,6 +1200,7 @@ function markDraggedOffscreen(d) {
                 gEl.classList.add("drag-away");
             }
         });
+        g_listDragBlocksCache = null;
         return;
     }
 
@@ -1157,6 +1213,7 @@ function markDraggedOffscreen(d) {
             gEl.classList.remove("hide");
             gEl.classList.add("drag-away");
         }
+        g_listDragBlocksCache = null;
         return;
     }
 
@@ -1169,6 +1226,7 @@ function markDraggedOffscreen(d) {
         var g = $(el).closest(".group")[0];
         if (g) g.classList.remove("hide");
     }
+    g_listDragBlocksCache = null;
 }
 
 // 记录 / 恢复所有标签栏的筛选状态（含「全部」勾选框）：拖动过程中只在当前悬停栏做临时预览
@@ -1326,6 +1384,7 @@ function finishDragVisuals() {
     g_dragRefreshed = true;
     $(".fontitem").removeClass("drag-away drag-src drag-before drag-over");
     $(".group").removeClass("drag-away");
+    g_listDragBlocksCache = null;
     listDragClearHint();
     clearTagDropChip();
 }

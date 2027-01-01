@@ -413,11 +413,20 @@ def _model_watchdog():
             if MODEL is None or not MODEL_READY:
                 continue
             idle = time.time() - LAST_USED_AT
-            if LAST_USED_AT > 0 and idle > MODEL_IDLE_UNLOAD_SEC:
+            if not (LAST_USED_AT > 0 and idle > MODEL_IDLE_UNLOAD_SEC):
+                continue
+        # 卸载前必须拿到推理锁：等待在途推理完成，避免把正在使用的模型引用清掉
+        with MODEL_LOCK:
+            with STATE_LOCK:
+                if MODEL is None or not MODEL_READY:
+                    continue
+                idle = time.time() - LAST_USED_AT
+                if not (LAST_USED_AT > 0 and idle > MODEL_IDLE_UNLOAD_SEC):
+                    continue
                 MODEL = None
                 MODEL_READY = False
-                gc.collect()
-                print("[漫嵌 Repair] LaMa 模型空闲 %.0fs，已释放内存" % idle, flush=True)
+            gc.collect()
+            print("[漫嵌 Repair] LaMa 模型空闲 %.0fs，已释放内存" % idle, flush=True)
 
 
 def _model_footprint_mb():
@@ -552,7 +561,7 @@ def run_lama_on_window(img_u8, mask_bool, max_side):
                 raise RuntimeError("GPU 显存不足：请把「最大边」调小（如 1024）或把推理设备改回 CPU") from eRun
             raise
         result = out[0].permute(1, 2, 0).detach().cpu().numpy().astype(np.float32)
-    LAST_USED_AT = time.time()
+        LAST_USED_AT = time.time()
     result = result[:wh, :ww, :]
     result = np.clip(result, 0.0, 1.0)
     if resized:
@@ -601,10 +610,12 @@ def process_repair(body):
     # 与当前已加载模型的设备不一致时，本次请求内重载模型（只发生一次）
     want_dev, _want_name, _want_cuda = _device_info(dev_pref)
     if MODEL is not None and MODEL_DEVICE != want_dev:
-        with STATE_LOCK:
-            MODEL = None
-            MODEL_READY = False
-            MODEL_LOADING = False
+        # 等待在途推理释放模型锁后再卸载，避免清掉正在使用的模型
+        with MODEL_LOCK:
+            with STATE_LOCK:
+                MODEL = None
+                MODEL_READY = False
+                MODEL_LOADING = False
         try:
             import torch
             if torch.cuda.is_available():
@@ -661,9 +672,14 @@ def process_repair(body):
         win_mask = mask_expanded[wy1:wy2, wx1:wx2]
         pred_win, model_ms = run_lama_on_window(win_img, win_mask, max_side)
 
-        # 合成：mask 外保持原图逐字节不变；RGBA alpha 只保留修补区，可配置边缘向内羽化，贴回无需图层蒙版
-        rgba = np.dstack([orig, np.zeros((h, w), dtype=np.uint8)])
-        rgba[wy1:wy2, wx1:wx2, :3][win_mask] = pred_win[win_mask]
+        # 合成：只导出修补选区 bbox 的小图（PS placeEvent 会自动裁掉透明边并按 paste_rect 对齐），
+        # 避免为整幅大文档分配 RGBA 与编码整幅 PNG。mask 外保持原图逐字节不变。
+        cw, ch = sx2 - sx1, sy2 - sy1
+        win_x0, win_y0 = sx1 - wx1, sy1 - wy1
+        crop_mask = mask_expanded[sy1:sy2, sx1:sx2]
+        rgb_out = orig[sy1:sy2, sx1:sx2].copy()
+        pred_crop = pred_win[win_y0:win_y0 + ch, win_x0:win_x0 + cw]
+        rgb_out[crop_mask] = pred_crop[crop_mask]
         alpha = (mask_expanded.astype(np.uint8)) * 255
         if feather_px > 0.01:
             ksize = int(round(feather_px)) * 2 + 1
@@ -671,7 +687,8 @@ def process_repair(body):
                 ksize = 3
             alpha = cv2.GaussianBlur(alpha, (ksize, ksize), 0)
         alpha[~mask_expanded] = 0
-        rgba[:, :, 3] = alpha
+        alpha_crop = alpha[sy1:sy2, sx1:sx2]
+        rgba = np.dstack([rgb_out, alpha_crop])
 
         if not output_path:
             out_dir = os.path.join(os.environ.get("TEMP") or os.environ.get("TMP") or BASE_DIR, "fontags-repair")

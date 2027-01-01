@@ -1169,11 +1169,7 @@ function ps_replaceMissingFonts(mappingJson) {
     var res = { ok: false, reason: "", message: "", replaced: 0, matched: 0, failed: [] };
     try {
         if (app.documents.length === 0) { res.reason = "no-doc"; return _ftStringify(res); }
-        var list = [];
-        try { list = JSON.parse(String(mappingJson || "[]")); } catch (eP) { list = null; }
-        if (!list) {
-            try { list = eval("(" + String(mappingJson || "[]") + ")"); } catch (eP2) { list = []; }
-        }
+        var list = _ftJsonParseStrict(String(mappingJson || "[]")) || [];
         if (!list || !list.length) { res.reason = "no-mapping"; return _ftStringify(res); }
         var map = {}, mapKeys = [];
         for (var i = 0; i < list.length; i++) {
@@ -2065,9 +2061,7 @@ function ps_ocrGenerateTextLayers(payloadJson) {
                 data = JSON.parse(rawPayload);
             } catch (eJson2) { data = null; }
         }
-        if (!data) {
-            try { data = eval("(" + rawPayload + ")"); } catch (eJson3) { data = null; }
-        }
+        if (!data) data = _ftJsonParseStrict(rawPayload);
         data = _ftMaybeFilePayload(data);
         if (!data) {
             res.reason = "bad-json";
@@ -2533,18 +2527,7 @@ function ps_ocrLocateBox(payloadJson) {
         }
         var data = null;
         var raw = String(payloadJson);
-        try { data = JSON.parse(raw); } catch (eJ1) { data = null; }
-        if (!data) {
-            try {
-                var here = new File($.fileName).parent;
-                var j2 = new File(here.fsName + "/json2.js");
-                if (j2.exists) $.evalFile(j2);
-                data = JSON.parse(raw);
-            } catch (eJ2) { data = null; }
-        }
-        if (!data) {
-            try { data = eval("(" + raw + ")"); } catch (eJ3) { data = null; }
-        }
+        data = _ftJsonParseStrict(raw);
         data = _ftMaybeFilePayload(data);
         if (!data) {
             res.reason = "bad-json";
@@ -2599,18 +2582,7 @@ function ps_ocrSaveTxtFile(payloadJson) {
     try {
         var data = null;
         var raw = String(payloadJson || "");
-        try { data = JSON.parse(raw); } catch (eJ1) { data = null; }
-        if (!data) {
-            try {
-                var here = new File($.fileName).parent;
-                var j2 = new File(here.fsName + "/json2.js");
-                if (j2.exists) $.evalFile(j2);
-                data = JSON.parse(raw);
-            } catch (eJ2) { data = null; }
-        }
-        if (!data) {
-            try { data = eval("(" + raw + ")"); } catch (eJ3) { data = null; }
-        }
+        data = _ftJsonParseStrict(raw);
         data = _ftMaybeFilePayload(data);
         if (!data) {
             res.reason = "bad-json";
@@ -2709,18 +2681,7 @@ function ps_ocrCheckLayers(payloadJson) {
         }
         var data = null;
         var raw = String(payloadJson || "");
-        try { data = JSON.parse(raw); } catch (e1) { data = null; }
-        if (!data) {
-            try {
-                var here = new File($.fileName).parent;
-                var j2 = new File(here.fsName + "/json2.js");
-                if (j2.exists) $.evalFile(j2);
-                data = JSON.parse(raw);
-            } catch (e2) { data = null; }
-        }
-        if (!data) {
-            try { data = eval("(" + raw + ")"); } catch (e3) { data = null; }
-        }
+        data = _ftJsonParseStrict(raw);
         data = _ftMaybeFilePayload(data);
         if (!data) {
             res.reason = "bad-json";
@@ -2793,39 +2754,41 @@ if (typeof $.global.__ftRepairUiState === "undefined" || !$.global.__ftRepairUiS
 var FT_REPAIR_UI_STATE = $.global.__ftRepairUiState;
 
 // 超长 payload 走临时文件：面板把 JSON 写到 <configDir>/jsx-payload.json，这里只收到 {"__payloadFile":"..."}
-function _ftMaybeFilePayload(data) {
-    if (!data || typeof data !== "object" || !data.__payloadFile) return data;
-    try {
-        var f = new File(String(data.__payloadFile));
-        if (!f.exists) return data;
-        f.encoding = "UTF-8";
-        f.open("r");
-        var txt = f.read();
-        f.close();
-        var d2 = null;
-        try { d2 = JSON.parse(txt); } catch (e1) { d2 = null; }
-        if (!d2) { try { d2 = eval("(" + txt + ")"); } catch (e2) { d2 = null; } }
-        return d2 || data;
-    } catch (e) { return data; }
-}
-
-function _ftRepairParsePayload(payloadJson) {
-    if (!payloadJson) return null;
-    var raw = String(payloadJson);
-    var data = null;
-    try { data = JSON.parse(raw); } catch (e1) { data = null; }
-    if (!data) {
+// 安全解析 JSON：ExtendScript 老版本无内置 JSON 时加载 json2.js，绝不使用 eval 执行用户文本
+function _ftJsonParseStrict(txt) {
+    if (typeof JSON === "undefined" || !JSON || typeof JSON.parse !== "function") {
         try {
             var here = new File($.fileName).parent;
             var j2 = new File(here.fsName + "/json2.js");
             if (j2.exists) $.evalFile(j2);
-            data = JSON.parse(raw);
-        } catch (e2) { data = null; }
+        } catch (eLoad) { }
     }
-    if (!data) {
-        try { data = eval("(" + raw + ")"); } catch (e3) { data = null; }
+    try { return JSON.parse(String(txt === undefined || txt === null ? "" : txt)); } catch (eParse) { return null; }
+}
+
+function _ftMaybeFilePayload(data) {
+    if (!data || typeof data !== "object" || !data.__payloadFile) return data;
+    var f = null;
+    try {
+        f = new File(String(data.__payloadFile));
+        if (!f.exists) return data;
+        f.encoding = "UTF-8";
+        f.open("r");
+        var txt = f.read();
+        try { f.close(); } catch (eClose) { }
+        var d2 = _ftJsonParseStrict(txt);
+        return d2 || data;
+    } catch (e) {
+        return data;
+    } finally {
+        // 读取后立即删除载荷文件，避免残留与跨调用误读
+        try { if (f && f.exists) f.remove(); } catch (eDel) { }
     }
-    return _ftMaybeFilePayload(data);
+}
+
+function _ftRepairParsePayload(payloadJson) {
+    if (!payloadJson) return null;
+    return _ftMaybeFilePayload(_ftJsonParseStrict(String(payloadJson)));
 }
 
 function _ftRepairGetChannel(doc, name) {
@@ -3212,11 +3175,7 @@ function _ftRepairTargetRecordsRead(filePath) {
         f.open("r");
         var raw = f.read();
         f.close();
-        var data = null;
-        try { data = JSON.parse(raw); } catch (e1) { data = null; }
-        if (!data) {
-            try { data = eval("(" + raw + ")"); } catch (e2) { data = null; }
-        }
+        var data = _ftJsonParseStrict(raw);
         if (data && data.records && data.records.length) {
             for (var i = 0; i < data.records.length; i++) list.push(data.records[i]);
         } else if (data && data.layerId) {

@@ -134,9 +134,14 @@
             $("#repair_params_toggle").trigger("click");
             assert(pBox.className.indexOf("hide") === -1, "repair params expands on click");
             assert(doc.querySelectorAll(".page6 .rp_range").length === 4, "4 param sliders present");
+            assert(doc.querySelectorAll(".page6 .rp_chip").length === 4, "4 preset chips present");
             $(".page6 .rp_chip[data-preset='fast']").trigger("click");
             assert(String(doc.querySelector("#repair_ctx").value) === "256", "preset fast sets ctx=256", doc.querySelector("#repair_ctx").value);
             assert(String(doc.querySelector("#repair_params_sum").textContent).indexOf("快速") >= 0, "preset name shown in summary");
+            $(".page6 .rp_chip[data-preset='best']").trigger("click");
+            assert(String(doc.querySelector("#repair_ctx").value) === "768", "preset best sets ctx=768", doc.querySelector("#repair_ctx").value);
+            assert(String(doc.querySelector("#repair_maxside").value) === "3072", "preset best sets maxSide=3072", doc.querySelector("#repair_maxside").value);
+            assert(String(doc.querySelector("#repair_params_sum").textContent).indexOf("最佳") >= 0, "preset best name shown in summary");
             $("#repair_params_reset").trigger("click");
             assert(String(doc.querySelector("#repair_ctx").value) === "448", "reset restores ctx=448", doc.querySelector("#repair_ctx").value);
             assert(String(doc.querySelector("#repair_params_sum").textContent).indexOf("默认") >= 0, "reset summary = 默认");

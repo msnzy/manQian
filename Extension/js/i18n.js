@@ -429,9 +429,10 @@
         // 整块都是用户数据，直接跳过，不用逐个文本节点判断
         if (ftSkip(node, false)) return;
 
-        ftTakeAttr(node, "title", false);
-        ftTakeAttr(node, "placeholder", false);
-        ftTakeAttr(node, "alt", false);
+        // fromMutation=true：节点被移动后重新扫描时，不把已经转换过的繁体属性覆盖回「原文」
+        ftTakeAttr(node, "title", true);
+        ftTakeAttr(node, "placeholder", true);
+        ftTakeAttr(node, "alt", true);
 
         var kids = node.childNodes;
         if (!kids) return;
@@ -503,6 +504,8 @@
             if (m.type === "characterData") {
                 var n = m.target;
                 if (n.__ftSelf === n.data) continue;          // 自己写的
+                // 用户数据区（字体名 / 标签名 / 大类名等）即使之前记录过原文，也绝不转换
+                if (ftSkip(n, false)) continue;
                 if (n.__ftO === undefined) { ftTakeText(n); continue; }
                 // 代码刚写入了新文字：以它作为新的原文
                 if (!/[\u4e00-\u9fff]/.test(n.data)) {        // 换成了英文 / 数字
